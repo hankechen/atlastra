@@ -83,6 +83,21 @@ function standingsTable(rows, highlightId) {
     ).join('')}</tbody></table></div>`;
 }
 
+// A UCL track has no full 36-club table (see webapp/career.py's module
+// docstring) -- just this club's own evolving record, shown as a single row.
+function uclRow(team, row) {
+  return `<div class="ltbl-wrap"><table class="ltbl"><thead><tr>
+      <th>Team</th><th>Pld</th><th>GD</th><th>Pts</th><th>Form</th>
+    </tr></thead><tbody><tr class="ltbl-row ucl" style="cursor:default">
+      <td class="tcell"><span class="tn">${esc(team)}</span></td>
+      <td>${row.played ?? 0}</td>
+      <td class="${row.gd > 0 ? 'pos-n' : row.gd < 0 ? 'neg-n' : ''}">${row.gd > 0 ? '+' : ''}${row.gd}</td>
+      <td><b>${row.pts}</b></td>
+      <td class="formcell">${(row.form || []).map((f) =>
+        `<span class="form-pill form-${f}">${f}</span>`).join('')}</td>
+    </tr></tbody></table></div>`;
+}
+
 // ---------------- lineup editor ----------------
 function roleOptions(family, selected) {
   const names = Object.keys((SQUAD.roles || {})[family] || {});
@@ -153,14 +168,22 @@ async function renderDashboard() {
     TACTICS = s.last_tactics || sq.tactic_defaults;
   }
 
-  const nf = s.next_fixture;
+  const track = s.next_track || 'domestic';         // which track "Play Matchday" advances
+  const nf = track === 'ucl' ? (s.ucl && s.ucl.next_fixture) : s.domestic.next_fixture;
   const fixtureCard = nf
     ? `<div class="card" style="padding:16px;margin-bottom:16px">
-        <div class="muted">Matchday ${s.matchday + 1} of ${s.total_matchdays}</div>
+        <div class="muted">${track === 'ucl' ? 'Champions League' : `Matchday ${s.domestic.matchday + 1} of ${s.domestic.total_matchdays}`}</div>
         <h3 style="margin:4px 0">${nf.is_home ? esc(s.team) + ' vs ' + esc(nf.opponent)
                                                : esc(nf.opponent) + ' vs ' + esc(s.team)}</h3>
       </div>`
     : '';
+
+  const uclPanel = s.ucl ? `<div class="card" style="padding:16px;margin-top:16px">
+      <h3 style="margin-top:0">Champions League</h3>
+      ${uclRow(s.team, s.ucl.standings_row)}
+      ${s.ucl.league_phase_complete
+        ? '<p class="muted" style="margin-top:10px">League phase complete.</p>' : ''}
+    </div>` : '';
 
   body().innerHTML = `
     <div class="cmp-board">
@@ -173,10 +196,13 @@ async function renderDashboard() {
           <div id="crPlayErr" class="muted" style="margin-top:10px;color:var(--red)"></div>
         </div>
       </div>
-      <div class="card" style="padding:16px">
-        <h3 style="margin-top:0">${esc(s.league_key)}</h3>
-        ${standingsTable(s.standings, s.team_id)}
-        <button class="btn btn-ghost btn-sm" id="crDelete" style="margin-top:14px">Delete career &amp; restart</button>
+      <div>
+        <div class="card" style="padding:16px">
+          <h3 style="margin-top:0">${esc(s.league_key)}</h3>
+          ${standingsTable(s.domestic.standings, s.team_id)}
+          <button class="btn btn-ghost btn-sm" id="crDelete" style="margin-top:14px">Delete career &amp; restart</button>
+        </div>
+        ${uclPanel}
       </div>
     </div>
     <div id="crResult"></div>`;
@@ -217,7 +243,7 @@ function otherResultsHTML(others, standingsByIdBefore) {
 
 function renderResult(res) {
   const r = res.user_result;
-  const byId = {}; (STATE.standings || []).forEach((row) => { byId[row.team_id] = row; });
+  const byId = {}; (STATE.domestic.standings || []).forEach((row) => { byId[row.team_id] = row; });
   const evs = (r.events || []).length ? r.events.map((e) => `<div class="tl-ev ${esc(e.side)} ${esc(e.type)}">
         <span class="tl-evl">${e.side === 'home' ? evText(e) : ''}</span>
         <span class="tl-evm">${_EVICON[e.type] || '•'}<i>${esc(e.label)}</i></span>
@@ -238,8 +264,8 @@ function renderResult(res) {
       <div class="tl-evs">${evs}</div>
       <div class="tl-sechdr">📊 Match stats</div>
       <div class="tl-mstats">${(r.stats || []).map(statRow).join('')}</div>
-      <div class="tl-sechdr">Elsewhere this matchday</div>
-      ${otherResultsHTML(res.other_results || [], byId)}
+      ${(res.other_results || []).length ? `<div class="tl-sechdr">Elsewhere this matchday</div>
+      ${otherResultsHTML(res.other_results, byId)}` : ''}
       <button class="btn btn-primary" id="crContinue" style="margin-top:16px">
         ${res.season_complete ? 'See final standings →' : 'Continue to next matchday →'}</button>
     </section>`;
@@ -259,10 +285,14 @@ function renderResult(res) {
 }
 
 function renderSeasonComplete(s) {
+  const uclBit = s.ucl
+    ? `<h3 style="margin-top:20px">Champions League</h3>${uclRow(s.team, s.ucl.standings_row)}`
+    : '';
   body().innerHTML = `<section class="card" style="padding:24px">
       <h3 style="margin-top:0">🏆 Season complete</h3>
       <p class="muted">Final standing for ${esc(s.team)}.</p>
-      ${standingsTable(s.standings, s.team_id)}
+      ${standingsTable(s.domestic.standings, s.team_id)}
+      ${uclBit}
       <button class="btn btn-primary" id="crRestart" style="margin-top:16px">Start a new career</button>
     </section>`;
   document.getElementById('crRestart').onclick = async () => {

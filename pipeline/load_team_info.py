@@ -22,13 +22,13 @@ import time
 from datetime import date, datetime, timezone
 
 try:
-    from config import DB_PATH, FOTMOB_LEAGUE_IDS
+    from config import DB_PATH, FOTMOB_LEAGUE_IDS, FOTMOB_UCL_LEAGUE_ID
     from analytics.queries import connect_retry
     from pipeline.fotmob_auth import FotmobAuth
 except ModuleNotFoundError:  # pragma: no cover
     from pathlib import Path
     sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
-    from config import DB_PATH, FOTMOB_LEAGUE_IDS
+    from config import DB_PATH, FOTMOB_LEAGUE_IDS, FOTMOB_UCL_LEAGUE_ID
     from analytics.queries import connect_retry
     from pipeline.fotmob_auth import FotmobAuth
 
@@ -140,6 +140,43 @@ def _extract_fixtures(d: dict, league_key: str, fid_to_tid: dict) -> list:
     return rows
 
 
+def _extract_ucl_fixtures(d: dict, fotmob_id: int, team_id: int) -> list:
+    """This club's remaining Champions League fixtures, from the SAME
+    overviewFixtures list _extract_fixtures reads (no extra call) -- just the
+    opposite filter: league phase ONLY (tournament.leagueId ==
+    FOTMOB_UCL_LEAGUE_ID), where _extract_fixtures deliberately excludes it.
+
+    `fotmob_id`/`team_id` deliberately separate -- same reason as
+    _extract_results above: the fixture payload's home/away "id" is FotMob's
+    OWN numeric id, not our warehouse team_id, so matching "is this us" has
+    to compare against fotmob_id, not team_id.
+
+    Anchored to OUR club only (team_id, used for the output row), with the
+    OPPONENT described by name + FotMob id directly rather than resolved to
+    our own team_id -- confirmed via webapp/server.py's existing
+    _ucl_opponent() that most Champions League opponents (Bodø/Glimt, Club
+    Brugge, ...) have no team_logos/team_id entry at all (that crosswalk only
+    covers the 5 domestic leagues). Built for webapp/career.py's Manager
+    Career Mode UCL track -- see memory manager-career-mode / the
+    UCL-alongside-domestic plan."""
+    rows = []
+    for f in (d.get("overview") or {}).get("overviewFixtures") or []:
+        st = f.get("status") or {}
+        if st.get("finished"):
+            continue
+        if (f.get("tournament") or {}).get("leagueId") != FOTMOB_UCL_LEAGUE_ID:
+            continue
+        fid = f.get("id")
+        home, away = f.get("home") or {}, f.get("away") or {}
+        is_home = home.get("id") == fotmob_id
+        opp = away if is_home else home
+        if fid is None or opp.get("id") is None:
+            continue
+        rows.append((int(fid), team_id, is_home, opp.get("name"), int(opp["id"]),
+                    _iso_ts(st.get("utcTime"))))
+    return rows
+
+
 def _iso_ts(s):
     if not s:
         return None
@@ -192,8 +229,8 @@ def load_team_info() -> None:
     fid_to_tid = {int(fid): int(tid) for tid, fid, _, _ in teams}
 
     auth = FotmobAuth()
-    rows, squad_rows, result_rows, fixture_rows, seen_fixture_ids, ok = \
-        [], [], [], [], set(), 0
+    rows, squad_rows, result_rows, fixture_rows, seen_fixture_ids, ucl_fixture_rows, ok = \
+        [], [], [], [], set(), [], 0
     for tid, fid, tname, league_key in teams:
         try:
             d = auth.get(f"/api/data/teams?id={int(fid)}")
@@ -210,6 +247,7 @@ def load_team_info() -> None:
                 continue                           # seen from the other side
             seen_fixture_ids.add(fx[0])
             fixture_rows.append(fx)
+        ucl_fixture_rows.extend(_extract_ucl_fixtures(d, int(fid), int(tid)))
         ok += 1
         time.sleep(RATE_LIMIT_SEC)
 
@@ -251,6 +289,18 @@ def load_team_info() -> None:
         con.executemany(
             "INSERT INTO team_fixtures_fotmob VALUES (?,?,?,?,?)", fixture_rows)
 
+    # Remaining Champions League league-phase fixtures, for the SAME Manager
+    # Career Mode UCL track -- see _extract_ucl_fixtures. Anchored to our own
+    # club only (team_id); the opponent is described by name+FotMob id since
+    # most Champions League clubs have no team_logos/team_id entry at all.
+    con.execute("DROP TABLE IF EXISTS team_ucl_fixtures_fotmob")
+    con.execute("""CREATE TABLE team_ucl_fixtures_fotmob
+        (fotmob_match_id BIGINT, team_id BIGINT, is_home BOOLEAN,
+         opp_name VARCHAR, opp_fotmob_id BIGINT, match_ts BIGINT)""")
+    if ucl_fixture_rows:
+        con.executemany(
+            "INSERT INTO team_ucl_fixtures_fotmob VALUES (?,?,?,?,?,?)", ucl_fixture_rows)
+
     # team_squad_fotmob above is a pure snapshot (dropped and rebuilt every run), so it can
     # never answer "who was out for a match six months ago" -- there's no history to add as
     # a feature to ml/train_match_outcome.py's historical Elo/form classifier. This table is
@@ -277,6 +327,7 @@ def load_team_info() -> None:
           f"team_squad_fotmob: {len(squad_rows)} players; "
           f"team_results_fotmob: {len(result_rows)} finished matches; "
           f"team_fixtures_fotmob: {len(fixture_rows)} remaining league fixtures; "
+          f"team_ucl_fixtures_fotmob: {len(ucl_fixture_rows)} remaining UCL fixtures; "
           f"team_injury_history: +{sum(1 for r in squad_rows if r[11])} injured today.")
 
 

@@ -506,6 +506,22 @@ def _auto_xi_wire(d, team):
     return _xi_wire(xi), _side_tactics(d, team)
 
 
+def _auto_xi_wire_by_id(d, team, tid):
+    """Same as _auto_xi_wire, but for a club resolved by an EXPLICIT FotMob id
+    rather than by name -- for Champions League opponents outside
+    team_logos/_FOTMOB_TEAM_ID (Bodø/Glimt, Club Brugge, ...), mirroring the
+    exact pattern the existing _ucl_opponent() already uses (_last_used_xi
+    with the id passed straight through, NOT _default_xi, which internally
+    re-derives a club's FotMob id by NAME via _club_tid and would come up
+    empty for a club that's never in that lookup to begin with). Returns
+    (xi_wire, tactic_defaults)."""
+    squad = _tac_squad(d, team, tid=tid)
+    if not squad:
+        return [], dict(tactics.DEFAULT_TACTICS)
+    xi = _last_used_xi(squad, tid) or tactics.build_xi(squad, "4-3-3")
+    return _xi_wire(xi), _side_tactics(d, team)
+
+
 # ---- Champions League campaign: the REAL European field --------------------------- #
 # The campaign simulator drops the user's side into the actual Champions League league
 # phase rather than an invented one: FotMob's league-phase table gives all 36 clubs, the
@@ -547,6 +563,42 @@ def _ucl_field():
         rows = []
     if rows:
         _UCL_FIELD["rows"] = (_t.time() + 6 * 3600, rows)
+    return rows
+
+
+_LIVE_UCL_TABLE: dict = {}                                # cache: {"rows": (expiry, rows)}
+
+
+def _live_ucl_table():
+    """The CURRENT season's real, in-progress Champions League league-phase table --
+    same fetch as _ucl_field() but with no &season= pin, so FotMob returns whatever
+    season is live right now (same trick pipeline.load_ucl_fotmob._season() already
+    uses to find the current UCL season id). Cached 30min, much shorter than
+    _ucl_field's 6h: unlike that one (a fixed, completed season), this table changes
+    as real matches are played -- used by Manager Career Mode to seed a club's UCL
+    standings at career creation, see webapp/career.py."""
+    import time as _t
+    hit = _LIVE_UCL_TABLE.get("rows")
+    if hit and hit[0] > _t.time():
+        return hit[1]
+    rows = []
+    try:
+        auth = getattr(_fotmob_mod(), "_auth", None)
+        raw = auth.get(f"/api/data/leagues?id={_UCL_LEAGUE_ID}") if auth else {}
+        tbl = (((raw or {}).get("table") or [{}])[0].get("data") or {}).get("table") or {}
+        for r in (tbl.get("all") or []):
+            if not r.get("id"):
+                continue
+            rows.append({
+                "name": r.get("name"), "id": r["id"], "rank": len(rows) + 1,
+                "pts": r.get("pts") or 0, "gd": r.get("goalConDiff") or 0,
+                "played": r.get("played") or 0,
+                "logo": f"https://images.fotmob.com/image_resources/logo/teamlogo/{r['id']}.png",
+            })
+    except Exception:                                     # noqa: BLE001
+        rows = []
+    if rows:
+        _LIVE_UCL_TABLE["rows"] = (_t.time() + 30 * 60, rows)
     return rows
 
 
