@@ -17,17 +17,20 @@ this is a growing structured log (a season's worth of results), not a
 small preference blob. ONE active career per user for v1; starting a new
 one overwrites.
 
-Matchday grouping (domestic): team_fixtures_fotmob carries no round number,
-so rounds are computed structurally, once, at career creation, and frozen
-into the save: sort each team's own remaining fixtures by kickoff timestamp
-(match_ts), and round N = the Nth fixture in that order for EVERY team --
-deduped by fotmob_match_id, since a fixture is simultaneously both sides'
-"index N" fixture. Verified against real Premier League data (252 remaining
-fixtures, 19 resolvable teams): round 0 came back as exactly 10 clean
-fixtures, matching a 20-club round-robin. Not guaranteed to match FotMob's
-own matchday numbering exactly (a postponed/rescheduled match can shift one
-pairing out of a round) -- acceptable for a game feature, not chased
-further.
+Matchday grouping (domestic): "matchday" indexes dom['my_fixtures'] -- the
+user's OWN remaining fixtures, date-sorted, computed once at creation and
+frozen into the save. A separate dom['rounds'] (see _build_rounds) greedily
+groups the WHOLE league's remaining fixtures so no club repeats within a
+round, purely to answer "who else plays alongside my fixture this round"
+for the bulk auto-sim step (_round_for_fixture looks up whichever round
+contains the user's specific next fixture). These two were conflated in an
+earlier version -- "matchday" indexed dom['rounds'] directly, which
+happened to work for the first ~20 rounds of testing but could land on a
+round that simply didn't include this club at all, permanently stranding
+the season (confirmed via a full-season playthrough test that got stuck at
+matchday 20/27 and wrongly reported "Season complete"). Not guaranteed to
+match FotMob's own matchday numbering exactly -- acceptable for a game
+feature, not chased further.
 
 Standings fork from the REAL live table (team_standings_fotmob) once, at
 creation, and are never re-read from live standings again -- today's real
@@ -273,6 +276,11 @@ def start_career(d, user_id: int, team_name: str) -> dict:
     dom_rounds = _build_rounds(dom_rows)
     if not dom_rounds:
         return {"available": False, "error": f"No remaining fixtures on record for {league_key!r}."}
+    # The user's OWN remaining fixtures, date-sorted -- see _domestic_next's
+    # docstring for why "matchday" indexes THIS, not dom_rounds directly.
+    my_fixtures = sorted(
+        ([fid, h, a, ts] for fid, h, a, ts in dom_rows if tid in (h, a)),
+        key=lambda r: (r[3] is None, r[3]))
 
     # The real season this career forks from -- DATAMB_SEASON is the live
     # current season (team_standings_fotmob/team_fixtures_fotmob are both
@@ -280,8 +288,8 @@ def start_career(d, user_id: int, team_name: str) -> dict:
     season = DATAMB_SEASON
 
     state = {
-        "domestic": {"standings": standings, "rounds": dom_rounds, "matchday": 0,
-                    "results_log": []},
+        "domestic": {"standings": standings, "rounds": dom_rounds, "my_fixtures": my_fixtures,
+                    "matchday": 0, "results_log": []},
         "ucl": _start_ucl_track(d, real_name),
         "last_xi": None, "last_tactics": None,
     }
@@ -296,17 +304,24 @@ def start_career(d, user_id: int, team_name: str) -> dict:
 
 
 def _domestic_next(dom: dict, team_id: int) -> dict | None:
-    if dom["matchday"] >= len(dom["rounds"]):
+    """'matchday' indexes dom['my_fixtures'] -- the user's OWN remaining
+    fixtures, date-sorted -- NOT dom['rounds'] directly. dom['rounds'] (the
+    greedy per-round grouping, used only to find who else to auto-simulate
+    alongside a given fixture -- see _play_domestic_round) guarantees no
+    team repeats within a round, but NOT that every team appears in every
+    round; indexing matchday straight into it could land on a round that
+    simply has no fixture for this club at all, permanently stranding the
+    season at that point. Confirmed empirically: a full-season playthrough
+    test got stuck at matchday 20/27 this exact way before this fix."""
+    mf = dom.get("my_fixtures") or []
+    if dom["matchday"] >= len(mf):
         return None
-    rnd = dom["rounds"][dom["matchday"]]
-    for fid, h, a in rnd["fixtures"]:
-        if h == team_id or a == team_id:
-            is_home = h == team_id
-            opp_id = a if is_home else h
-            return {"fotmob_match_id": fid, "is_home": is_home, "opponent_team_id": opp_id,
-                    "opponent": (dom["standings"].get(str(opp_id)) or {}).get("team"),
-                    "match_ts": rnd["match_ts"]}
-    return None
+    fid, h, a, ts = mf[dom["matchday"]]
+    is_home = h == team_id
+    opp_id = a if is_home else h
+    return {"fotmob_match_id": fid, "is_home": is_home, "opponent_team_id": opp_id,
+            "opponent": (dom["standings"].get(str(opp_id)) or {}).get("team"),
+            "match_ts": ts}
 
 
 def _ucl_terminal(ucl: dict | None) -> bool:
@@ -369,11 +384,11 @@ def get_career(user_id: int) -> dict:
                   "rank": ucl.get("rank"), "bracket_path": ucl.get("bracket_path"),
                   "current_tie": ucl.get("current_tie"), "history": ucl.get("history", [])}
 
-    dom_season_complete = dom["matchday"] >= len(dom["rounds"])
+    dom_season_complete = dom["matchday"] >= len(dom["my_fixtures"])
     return {"available": True, "team_id": team_id, "team": team_name, "league_key": league_key,
             "season": season,
             "season_complete": dom_season_complete and _ucl_terminal(ucl),
-            "domestic": {"matchday": dom["matchday"], "total_matchdays": len(dom["rounds"]),
+            "domestic": {"matchday": dom["matchday"], "total_matchdays": len(dom["my_fixtures"]),
                         "season_complete": dom_season_complete,
                         "standings": _sorted_standings(dom["standings"]),
                         "next_fixture": dom_next, "results_log": dom["results_log"]},
@@ -391,17 +406,34 @@ def delete_career(user_id: int) -> bool:
     return ok
 
 
+def _round_for_fixture(rounds: list, fid) -> list:
+    """The greedy round (see _build_rounds) that happens to contain this
+    specific real fixture -- i.e. who else to auto-simulate alongside it.
+    Falls back to just the fixture itself if somehow not found (shouldn't
+    happen: every real fixture is placed into exactly one round at
+    creation), so a lookup miss degrades to "play my match, skip bulk sim
+    this once" rather than crashing."""
+    for rnd in rounds:
+        for f, h, a in rnd["fixtures"]:
+            if f == fid:
+                return rnd["fixtures"]
+    return None
+
+
 def _play_domestic_round(d, con, team_id, team_name, league_key, dom, xi_wire, tactics_body):
-    """Play the user's own domestic fixture this round via the real engine,
-    auto-simulate every other fixture in the round once, fold every result
-    into dom['standings'] in place. Returns (user_result, other_results) or
-    (None, None) if the user's club isn't in this round at all (a schedule
-    gap -- see the plan's known-limitation note)."""
+    """Play the user's own next domestic fixture via the real engine,
+    auto-simulate every other fixture in the SAME greedy round once (see
+    _round_for_fixture), fold every result into dom['standings'] in place.
+    Returns (user_result, other_results)."""
     from webapp.server import _play_tactics_match, _auto_xi_wire
     from joblib import load
     from webapp.season_sim import ART, _prefetch_form, simulate_one_fixture
 
-    round_fixtures = dom["rounds"][dom["matchday"]]["fixtures"]
+    my_fid = dom["my_fixtures"][dom["matchday"]][0]
+    round_fixtures = _round_for_fixture(dom["rounds"], my_fid)
+    if round_fixtures is None:
+        fid, h, a, _ts = dom["my_fixtures"][dom["matchday"]]
+        round_fixtures = [(fid, h, a)]
     art = load(ART)
     model, feats, elo = art["model"], art["feats"], art["elo"]
     venue_map, any_map = _prefetch_form(con)
@@ -668,13 +700,16 @@ def advance_matchday(d, user_id: int, xi_wire: list, tactics_body: dict) -> dict
                 scon.close()
                 return {"available": False, "error": other_results}
             if user_result is None:
-                # Shouldn't happen on a clean round-robin schedule (verified on
-                # real data -- see module docstring), but a postponed/rescheduled
-                # fixture could in theory leave this round without the user's
-                # club in it.
+                # Can't actually happen anymore -- _play_domestic_round now starts
+                # from dom['my_fixtures'][matchday], the user's own real next
+                # fixture, so it's always present in whatever round it looks up
+                # (see _domestic_next's docstring for the bug this replaced: the
+                # OLD code indexed dom['rounds'][matchday] directly, which could
+                # land on a round that simply didn't include this club at all and
+                # get permanently stuck -- confirmed by a full-season playthrough
+                # test). Left as a defensive fallback, not a reachable path.
                 scon.close()
-                return {"available": False,
-                       "error": "No fixture found for your club this matchday -- schedule gap."}
+                return {"available": False, "error": "Internal error: no fixture resolved."}
             dom["results_log"].append({"matchday": dom["matchday"], "user_result": user_result,
                                        "other_results": other_results})
             dom["matchday"] += 1
@@ -715,7 +750,7 @@ def advance_matchday(d, user_id: int, xi_wire: list, tactics_body: dict) -> dict
     scon.commit()
     scon.close()
 
-    season_complete = dom["matchday"] >= len(dom["rounds"]) and _ucl_terminal(ucl)
+    season_complete = dom["matchday"] >= len(dom["my_fixtures"]) and _ucl_terminal(ucl)
     return {"available": True, "track": track, "matchday": matchday_played,
             "user_result": user_result, "other_results": other_results,
             "tie_decision": tie_decision, "skipped_ucl_opponents": skipped_ucl_opponents,
