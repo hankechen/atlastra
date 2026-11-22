@@ -64,8 +64,40 @@ itself already does for its own (hypothetical) campaigns. This sidesteps
 ever needing to simulate the other 35 clubs' league-phase fixtures at all.
 The two tracks advance independently: "next matchday" is whichever track's
 next fixture has the earlier real kickoff date; playing one never moves
-the other's clock. Knockout-stage bracket construction/play -- Phase B,
-not yet implemented.
+the other's clock -- UNTIL the UCL track enters its knockout stage, at
+which point it takes priority over domestic every time (see _ucl_next):
+there's no real fixture date for a knockout leg to compare against (the
+tie itself is drawn, not scheduled), and the real UCL knockout rounds are
+sparse enough (one tie every ~2-3 weeks) that "play it out before more
+league games" is a reasonable approximation, not chased further.
+
+KNOCKOUT BRACKET: once the user's own remaining league-phase fixtures are
+exhausted, _start_ucl_bracket re-fetches the live UCL table, substitutes
+the user's simulated points/GD for their real row (same trick as the
+league-phase note above), re-sorts to find their real final rank, and
+seeds them into the knockout per UEFA's real bands (_UCL_TOP8 /
+_UCL_PLAYOFF_LAST, imported from webapp.tactics). Deliberately does NOT
+build a literal parallel bracket for all ~24 surviving clubs -- there's no
+squad data for most of the non-top-5-league clubs in that field to begin
+with (see above), and tactics.py's own existing "play a UCL campaign"
+feature (simulate_ucl) already settled for the same simplification: at
+each round, ONE plausible seeded opponent is drawn probabilistically from
+the round's rank band (tactics._ucl_pick -- the exact function the
+existing campaign simulator uses), rather than resolving a genuine 36-club
+tree. The user never sees the other bracket's results either way, so this
+is behaviorally indistinguishable from a true full-bracket sim while being
+far less engineering for data that's mostly unavailable anyway.
+
+Each leg of the user's own tie is played for real via _play_tactics_match
+(_play_ucl_knockout_leg), exactly like every other matchday. After the
+required legs are in (one for a one-off Final, two otherwise), _resolve_tie
+aggregates the two real scores and, ONLY if level, calls tactics.py's
+EXISTING _ucl_extra_time + _shootout unmodified -- reusing UEFA's actual
+rules (no away goals, 30 cagier extra-time minutes, then penalties
+weighted by each side's best five finishers) rather than re-deriving any
+of it. A loss ends the UCL track (stage: "eliminated_knockout"); a win
+calls _advance_ucl_bracket again for the next round; winning the Final
+sets stage: "champion". Domestic play is entirely unaffected either way.
 """
 import datetime
 import json
@@ -277,12 +309,41 @@ def _domestic_next(dom: dict, team_id: int) -> dict | None:
     return None
 
 
+def _ucl_terminal(ucl: dict | None) -> bool:
+    return (not ucl) or ucl["stage"] in ("eliminated_league_phase", "eliminated_knockout", "champion")
+
+
 def _ucl_next(ucl: dict | None) -> dict | None:
-    if not ucl or ucl["stage"] != "league_phase" or ucl["played_idx"] >= len(ucl["fixtures"]):
+    if not ucl:
         return None
-    fx = ucl["fixtures"][ucl["played_idx"]]
-    return {"fotmob_match_id": fx["fotmob_match_id"], "is_home": fx["is_home"],
-            "opponent": fx["opp_name"], "match_ts": fx["match_ts"]}
+    if ucl["stage"] == "league_phase":
+        if ucl["played_idx"] >= len(ucl["fixtures"]):
+            return None
+        fx = ucl["fixtures"][ucl["played_idx"]]
+        return {"fotmob_match_id": fx["fotmob_match_id"], "is_home": fx["is_home"],
+                "opponent": fx["opp_name"], "match_ts": fx["match_ts"], "priority": False}
+    if ucl["stage"] == "knockout" and ucl.get("current_tie"):
+        tie = ucl["current_tie"]
+        leg_idx = len(tie["legs"])
+        is_home = True if tie["one_off"] else (
+            (not tie["second_leg_home"]) if leg_idx == 0 else tie["second_leg_home"])
+        return {"is_home": is_home, "opponent": tie["opponent"], "round": tie["round"],
+                "leg": leg_idx + 1, "legs_total": 1 if tie["one_off"] else 2,
+                "match_ts": None, "priority": True}
+    return None
+
+
+def _pick_track(dom_next, ucl_next) -> str | None:
+    """Whichever track plays next. A knockout leg (ucl_next['priority']) always
+    wins -- see module docstring. Otherwise whichever fixture has the
+    earlier real kickoff date; ties/missing dates fall back to domestic."""
+    if ucl_next and ucl_next.get("priority"):
+        return "ucl"
+    if ucl_next and (not dom_next or (ucl_next["match_ts"] or 0) < (dom_next["match_ts"] or 0)):
+        return "ucl"
+    if dom_next:
+        return "domestic"
+    return "ucl" if ucl_next else None
 
 
 def get_career(user_id: int) -> dict:
@@ -298,28 +359,25 @@ def get_career(user_id: int) -> dict:
     dom, ucl = state["domestic"], state.get("ucl")
 
     dom_next, ucl_next = _domestic_next(dom, team_id), _ucl_next(ucl)
-    # Whichever track's next fixture is chronologically sooner is "next" overall --
-    # ties and missing dates fall back to domestic first, arbitrarily but
-    # deterministically (real UCL fixtures always carry a date in practice).
-    track = "domestic"
-    if ucl_next and (not dom_next or (ucl_next["match_ts"] or 0) < (dom_next["match_ts"] or 0)):
-        track = "ucl"
+    track = _pick_track(dom_next, ucl_next)
 
     ucl_out = None
     if ucl:
         ucl_out = {"stage": ucl["stage"], "standings_row": ucl["standings_row"],
                   "next_fixture": ucl_next, "results_log": ucl["results_log"],
-                  "league_phase_complete": ucl["played_idx"] >= len(ucl["fixtures"])}
+                  "league_phase_complete": ucl["played_idx"] >= len(ucl["fixtures"]),
+                  "rank": ucl.get("rank"), "bracket_path": ucl.get("bracket_path"),
+                  "current_tie": ucl.get("current_tie"), "history": ucl.get("history", [])}
 
     dom_season_complete = dom["matchday"] >= len(dom["rounds"])
     return {"available": True, "team_id": team_id, "team": team_name, "league_key": league_key,
             "season": season,
-            "season_complete": dom_season_complete and not (ucl and ucl["stage"] == "league_phase"),
+            "season_complete": dom_season_complete and _ucl_terminal(ucl),
             "domestic": {"matchday": dom["matchday"], "total_matchdays": len(dom["rounds"]),
                         "season_complete": dom_season_complete,
                         "standings": _sorted_standings(dom["standings"]),
                         "next_fixture": dom_next, "results_log": dom["results_log"]},
-            "ucl": ucl_out, "next_track": track if (dom_next or ucl_next) else None,
+            "ucl": ucl_out, "next_track": track,
             "last_xi": state.get("last_xi"), "last_tactics": state.get("last_tactics"),
             "updated_at": updated_at}
 
@@ -397,6 +455,168 @@ def _play_ucl_fixture(d, team_name, ucl, xi_wire, tactics_body):
     return user_result, None
 
 
+def _advance_ucl_bracket(d, ucl: dict, team_name: str) -> None:
+    """Pop the next round off ucl['remaining_seq'] and draw a seeded opponent
+    for it -- tactics._ucl_pick, the exact probabilistic draw the existing
+    UCL campaign simulator already uses (see module docstring for why this
+    doesn't try to resolve a genuine parallel bracket for the rest of the
+    field). Sets ucl['current_tie'], or declares the user champion if the
+    sequence is exhausted (they just won the Final)."""
+    from webapp import tactics as tac
+
+    if not ucl.get("remaining_seq"):
+        ucl["stage"] = "champion"
+        ucl["current_tie"] = None
+        return
+    rnd, (lo, hi), sharp, home2 = ucl["remaining_seq"].pop(0)
+    rng = random.Random()
+
+    def build(row):
+        from webapp.server import _tac_squad
+        return bool(_tac_squad(d, row["name"], tid=row.get("id")))
+
+    row = tac._ucl_pick(rng, ucl["bracket_rows"], ucl["taken"], lo, hi, sharp, build)
+    if not row:
+        # Band exhausted (shouldn't happen this deep in a 36-club field, but
+        # degrade gracefully rather than crash) -- treat it as a bye.
+        _advance_ucl_bracket(d, ucl, team_name)
+        return
+    ucl["taken"].append(row["name"])
+    if home2 is None:
+        home2 = rng.random() < 0.5
+    ucl["current_tie"] = {"round": rnd, "opponent": row["name"],
+                          "opponent_fotmob_id": row.get("id"),
+                          "one_off": rnd == "Final", "second_leg_home": bool(home2), "legs": []}
+
+
+def _start_ucl_bracket(d, team_name: str, ucl: dict) -> None:
+    """Called once the user has played all their own remaining league-phase
+    fixtures: seed them into the real knockout per UEFA's bands, from their
+    REAL simulated final standing (substituted into the live table, same
+    trick tactics.simulate_ucl already uses for its own campaigns)."""
+    from webapp.server import _live_ucl_table
+    from webapp import tactics as tac
+
+    field = _live_ucl_table()
+    if not field:
+        return                                           # try again on the next advance call
+    rows = [dict(r) for r in field]
+    mine = next((r for r in rows if r.get("id") == ucl.get("fotmob_id")), None)
+    if mine is None:
+        mine = next((r for r in rows
+                    if r["name"].strip().lower() == team_name.strip().lower()), None)
+    for r in rows:
+        r["is_user"] = False
+    if mine is not None:
+        mine["pts"] = ucl["standings_row"]["pts"]
+        mine["gd"] = ucl["standings_row"]["gd"]
+        mine["is_user"] = True
+    rows.sort(key=lambda r: (-r["pts"], -(r.get("gd") or 0), r["name"]))
+    for i, r in enumerate(rows):
+        r["rank"] = i + 1
+    rank = next((r["rank"] for r in rows if r["is_user"]), len(rows))
+    ucl["rank"] = rank
+
+    if rank <= tac._UCL_TOP8:
+        ucl["bracket_path"] = "Straight to the Round of 16"
+    elif rank <= tac._UCL_PLAYOFF_LAST:
+        ucl["bracket_path"] = "Into the knockout playoff"
+    else:
+        ucl["bracket_path"] = "Eliminated in the league phase"
+        ucl["stage"] = "eliminated_league_phase"
+        return
+
+    seq = []
+    if rank > tac._UCL_TOP8:
+        band = (17, 24) if rank <= 16 else (9, 16)
+        seq.append(("Knockout playoff", band, 9.0, rank <= 16))
+    seq.append(("Round of 16", (9, 24) if rank <= tac._UCL_TOP8 else (1, 8), 8.0,
+               rank <= tac._UCL_TOP8))
+    seq.append(("Quarter-final", (1, 24), 7.0, None))
+    seq.append(("Semi-final", (1, 24), 5.5, None))
+    seq.append(("Final", (1, 24), 4.5, None))
+
+    ucl["bracket_rows"] = rows
+    ucl["remaining_seq"] = seq
+    ucl["taken"] = [team_name]
+    ucl["history"] = []
+    ucl["stage"] = "knockout"
+    _advance_ucl_bracket(d, ucl, team_name)
+
+
+def _play_ucl_knockout_leg(d, team_name, ucl, xi_wire, tactics_body):
+    """Play one leg of the user's current knockout tie via the real engine."""
+    from webapp.server import _play_tactics_match, _auto_xi_wire_by_id
+
+    tie = ucl["current_tie"]
+    leg_idx = len(tie["legs"])
+    is_home = True if tie["one_off"] else (
+        (not tie["second_leg_home"]) if leg_idx == 0 else tie["second_leg_home"])
+    opp_xi, opp_tactics = _auto_xi_wire_by_id(d, tie["opponent"], tie["opponent_fotmob_id"])
+    res = _play_tactics_match(d, team_name, xi_wire, tactics_body,
+                              {"team": tie["opponent"], "xi": opp_xi, "tactics": opp_tactics})
+    if not res:
+        return "error", f"Could not build {tie['opponent']}'s side."
+    us, them = res["score"]["home"], res["score"]["away"]
+    tie["legs"].append({"is_home": is_home, "us": us, "them": them})
+    user_result = {**res, "is_home": is_home, "opponent": tie["opponent"], "round": tie["round"],
+                   "leg_number": leg_idx + 1, "legs_total": 1 if tie["one_off"] else 2}
+    return user_result, None
+
+
+def _resolve_tie(d, team_name: str, ucl: dict, xi_wire: list, tactics_body: dict) -> dict | None:
+    """After the user's latest leg, decide the tie if it's actually finished
+    (the required leg count is in): aggregate the two real scores and, ONLY
+    if level, call tactics.py's EXISTING _ucl_extra_time + _shootout
+    unmodified -- UEFA's real rules (no away goals, 30 cagier extra-time
+    minutes, then penalties weighted by each side's best five finishers),
+    reused rather than re-derived. Returns None if the tie isn't finished
+    yet (first leg of a two-legged tie) -- just keep playing."""
+    tie = ucl["current_tie"]
+    legs = tie["legs"]
+    needed = 1 if tie["one_off"] else 2
+    if len(legs) < needed:
+        return None
+
+    agg_us = sum(leg["us"] for leg in legs)
+    agg_them = sum(leg["them"] for leg in legs)
+    extra_time, pens = False, None
+    if agg_us == agg_them:
+        from webapp import tactics as tac
+        from webapp.server import _tac_rebuild, _auto_xi_wire_by_id
+
+        rng = random.Random()
+        xi, _ = _tac_rebuild(d, team_name, xi_wire)
+        opp_xi_wire, opp_tactics = _auto_xi_wire_by_id(d, tie["opponent"], tie["opponent_fotmob_id"])
+        opp_xi, _ = _tac_rebuild(d, tie["opponent"], opp_xi_wire)
+        t = {**tac.DEFAULT_TACTICS, **(tactics_body or {})}
+        ot = {**tac.DEFAULT_TACTICS, **(opp_tactics or {})}
+        chem = tac._chemistry(xi, t)
+        A = {"name": team_name, "xi": xi, "tactics": t, "units": tac._units(xi), "form": 0.0,
+             "chem_mult": max(0.90, min(1.10, 1 + 0.006 * (chem["score"] - tac._CHEM_BASE)))}
+        B = {"name": tie["opponent"], "xi": opp_xi, "tactics": ot, "units": tac._units(opp_xi),
+             "form": 0.0}
+        efa, efb, _evs = tac._ucl_extra_time(rng, A, B, "N", set())
+        extra_time = True
+        agg_us += efa
+        agg_them += efb
+        if agg_us == agg_them:
+            pa, pb = tac._shootout(rng, xi, opp_xi)
+            pens = {"us": pa, "them": pb}
+
+    won = (pens["us"] > pens["them"]) if pens else (agg_us > agg_them)
+    decision = {"round": tie["round"], "opponent": tie["opponent"],
+                "agg": {"us": agg_us, "them": agg_them}, "extra_time": extra_time,
+                "pens": pens, "won": won}
+    ucl["history"].append(decision)
+    if won:
+        _advance_ucl_bracket(d, ucl, team_name)
+    else:
+        ucl["stage"] = "eliminated_knockout"
+        ucl["current_tie"] = None
+    return decision
+
+
 def advance_matchday(d, user_id: int, xi_wire: list, tactics_body: dict) -> dict:
     """Play whichever track (domestic or UCL) has the chronologically sooner
     next fixture for this club. See module docstring for the dual-track
@@ -413,41 +633,81 @@ def advance_matchday(d, user_id: int, xi_wire: list, tactics_body: dict) -> dict
     state = json.loads(state_raw)
     dom, ucl = state["domestic"], state.get("ucl")
 
-    dom_next, ucl_next = _domestic_next(dom, team_id), _ucl_next(ucl)
-    if not dom_next and not ucl_next:
-        scon.close()
-        return {"available": False, "error": "Season complete."}
-    track = "ucl" if (ucl_next and (not dom_next or
-                      (ucl_next["match_ts"] or 0) < (dom_next["match_ts"] or 0))) else "domestic"
+    # Retry the league-phase -> knockout transition if a prior attempt never
+    # got as far as changing ucl['stage'] (e.g. the live UCL table fetch
+    # failed at the time) -- without this, a one-off fetch failure would
+    # permanently strand the UCL track with no fixture left to play and no
+    # bracket built. Idempotent: _start_ucl_bracket only runs this check's
+    # condition true once, since a successful call always changes the stage.
+    if ucl and ucl["stage"] == "league_phase" and ucl["played_idx"] >= len(ucl["fixtures"]):
+        _start_ucl_bracket(d, team_name, ucl)
 
-    if track == "domestic":
-        user_result, other_results = _play_domestic_round(
-            d, con, team_id, team_name, league_key, dom, xi_wire, tactics_body)
-        if user_result == "error":
+    # League-phase fixtures are the club's REAL remaining schedule, fixed in
+    # advance -- unlike the knockout draw (tactics._ucl_pick already skips
+    # any opponent whose squad can't be resolved before ever returning it),
+    # there's no "try a different opponent" option here. Some real UCL clubs
+    # outside the top 5 leagues genuinely have no resolvable squad at all
+    # (confirmed empirically: Shakhtar Donetsk comes back an empty squad,
+    # not a transient fetch failure) -- bounded retry loop so one such
+    # opponent skips that single fixture rather than hard-failing the whole
+    # career. Bounded by the UCL league phase's own fixture count (8 max),
+    # so this can never spin.
+    track = tie_decision = user_result = other_results = matchday_played = None
+    skipped_ucl_opponents = []
+    for _ in range(9):
+        dom_next, ucl_next = _domestic_next(dom, team_id), _ucl_next(ucl)
+        track = _pick_track(dom_next, ucl_next)
+        if track is None:
             scon.close()
-            return {"available": False, "error": other_results}
-        if user_result is None:
-            # Shouldn't happen on a clean round-robin schedule (verified on real
-            # data -- see module docstring), but a postponed/rescheduled fixture
-            # could in theory leave this round without the user's club in it.
-            scon.close()
-            return {"available": False,
-                   "error": "No fixture found for your club this matchday -- schedule gap."}
-        dom["results_log"].append({"matchday": dom["matchday"], "user_result": user_result,
-                                   "other_results": other_results})
-        dom["matchday"] += 1
-        matchday_played = dom["matchday"] - 1
+            return {"available": False, "error": "Season complete."}
+
+        if track == "domestic":
+            user_result, other_results = _play_domestic_round(
+                d, con, team_id, team_name, league_key, dom, xi_wire, tactics_body)
+            if user_result == "error":
+                scon.close()
+                return {"available": False, "error": other_results}
+            if user_result is None:
+                # Shouldn't happen on a clean round-robin schedule (verified on
+                # real data -- see module docstring), but a postponed/rescheduled
+                # fixture could in theory leave this round without the user's
+                # club in it.
+                scon.close()
+                return {"available": False,
+                       "error": "No fixture found for your club this matchday -- schedule gap."}
+            dom["results_log"].append({"matchday": dom["matchday"], "user_result": user_result,
+                                       "other_results": other_results})
+            dom["matchday"] += 1
+            matchday_played = dom["matchday"] - 1
+            break
+        elif ucl["stage"] == "league_phase":
+            user_result, err = _play_ucl_fixture(d, team_name, ucl, xi_wire, tactics_body)
+            if user_result == "error":
+                skipped_ucl_opponents.append(ucl["fixtures"][ucl["played_idx"]]["opp_name"])
+                ucl["played_idx"] += 1
+                if ucl["played_idx"] >= len(ucl["fixtures"]):
+                    _start_ucl_bracket(d, team_name, ucl)
+                continue
+            other_results = []
+            ucl["results_log"].append({"matchday": ucl["played_idx"], "user_result": user_result})
+            ucl["played_idx"] += 1
+            matchday_played = ucl["played_idx"] - 1
+            if ucl["played_idx"] >= len(ucl["fixtures"]):
+                _start_ucl_bracket(d, team_name, ucl)
+            break
+        else:                                             # ucl knockout stage
+            user_result, err = _play_ucl_knockout_leg(d, team_name, ucl, xi_wire, tactics_body)
+            if user_result == "error":
+                scon.close()
+                return {"available": False, "error": err}
+            other_results = []
+            matchday_played = len(ucl["history"])
+            tie_decision = _resolve_tie(d, team_name, ucl, xi_wire, tactics_body)
+            break
     else:
-        user_result, _ = _play_ucl_fixture(d, team_name, ucl, xi_wire, tactics_body)
-        if user_result == "error":
-            scon.close()
-            return {"available": False, "error": _}
-        other_results = []
-        ucl["results_log"].append({"matchday": ucl["played_idx"], "user_result": user_result})
-        ucl["played_idx"] += 1
-        matchday_played = ucl["played_idx"] - 1
-        if ucl["played_idx"] >= len(ucl["fixtures"]):
-            ucl["stage"] = "league_phase_complete"   # Phase B: bracket construction hooks in here
+        scon.close()
+        return {"available": False,
+               "error": "Could not resolve any remaining Champions League opponent right now."}
 
     state["last_xi"], state["last_tactics"] = xi_wire, tactics_body
     scon.execute("UPDATE manager_career SET state = ?, updated_at = ? WHERE user_id = ?",
@@ -455,10 +715,11 @@ def advance_matchday(d, user_id: int, xi_wire: list, tactics_body: dict) -> dict
     scon.commit()
     scon.close()
 
-    season_complete = (dom["matchday"] >= len(dom["rounds"]) and
-                      not (ucl and ucl["stage"] == "league_phase"))
+    season_complete = dom["matchday"] >= len(dom["rounds"]) and _ucl_terminal(ucl)
     return {"available": True, "track": track, "matchday": matchday_played,
             "user_result": user_result, "other_results": other_results,
+            "tie_decision": tie_decision, "skipped_ucl_opponents": skipped_ucl_opponents,
             "standings": _sorted_standings(dom["standings"]) if track == "domestic" else None,
-            "ucl_standings_row": ucl["standings_row"] if (ucl and track == "ucl") else None,
+            "ucl_standings_row": ucl["standings_row"] if ucl else None,
+            "ucl_stage": ucl["stage"] if ucl else None,
             "season_complete": season_complete}

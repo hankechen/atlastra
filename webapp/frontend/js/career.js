@@ -98,6 +98,45 @@ function uclRow(team, row) {
     </tr></tbody></table></div>`;
 }
 
+// A completed knockout tie, from ucl.history -- see webapp/career.py's
+// _resolve_tie for the shape (round/opponent/agg/extra_time/pens/won).
+function tieHistoryRow(t) {
+  let detail = `${t.agg.us}–${t.agg.them}`;
+  if (t.extra_time) detail += ' aet';
+  if (t.pens) detail += `, ${t.pens.us}–${t.pens.them} pens`;
+  return `<div class="cr-tie-row ${t.won ? 'win' : 'loss'}" style="display:flex;justify-content:space-between;
+      padding:8px 0;border-bottom:1px solid var(--border)">
+      <span>${esc(t.round)} <span class="muted">vs ${esc(t.opponent)}</span></span>
+      <b style="color:${t.won ? 'var(--green)' : 'var(--red)'}">${t.won ? 'Won' : 'Lost'} ${esc(detail)}</b>
+    </div>`;
+}
+
+// Everything below the single evolving record row: bracket progress once
+// the league phase is behind the club, or the terminal outcome.
+function uclStatusHTML(ucl) {
+  const history = (ucl.history || []).map(tieHistoryRow).join('');
+  if (ucl.stage === 'league_phase') {
+    return ucl.league_phase_complete
+      ? '<p class="muted" style="margin-top:10px">League phase complete.</p>' : '';
+  }
+  if (ucl.stage === 'eliminated_league_phase') {
+    return `<p class="muted" style="margin-top:10px">Out in the league phase — ${esc(ucl.bracket_path)}.</p>`;
+  }
+  let banner = '';
+  if (ucl.stage === 'champion') {
+    banner = '<div class="card" style="padding:14px;margin-top:10px;border-left:4px solid var(--gold)">' +
+      '<b>🏆 Champions of Europe</b></div>';
+  } else if (ucl.stage === 'eliminated_knockout') {
+    const last = (ucl.history || [])[ucl.history.length - 1];
+    banner = `<p class="muted" style="margin-top:10px">Eliminated in the ${esc((last || {}).round || 'knockout stage')}.</p>`;
+  } else if (ucl.current_tie) {
+    const t = ucl.current_tie;
+    const leg = t.one_off ? 'Final' : `Leg ${t.legs.length + 1} of 2`;
+    banner = `<p class="muted" style="margin-top:10px">${esc(t.round)} vs ${esc(t.opponent)} — ${esc(leg)}</p>`;
+  }
+  return `${history ? `<div style="margin-top:10px">${history}</div>` : ''}${banner}`;
+}
+
 // ---------------- lineup editor ----------------
 function roleOptions(family, selected) {
   const names = Object.keys((SQUAD.roles || {})[family] || {});
@@ -170,9 +209,15 @@ async function renderDashboard() {
 
   const track = s.next_track || 'domestic';         // which track "Play Matchday" advances
   const nf = track === 'ucl' ? (s.ucl && s.ucl.next_fixture) : s.domestic.next_fixture;
+  let fixtureLabel = `Matchday ${s.domestic.matchday + 1} of ${s.domestic.total_matchdays}`;
+  if (track === 'ucl' && nf) {
+    fixtureLabel = nf.round
+      ? `Champions League · ${esc(nf.round)}${nf.legs_total > 1 ? ` · Leg ${nf.leg} of ${nf.legs_total}` : ''}`
+      : 'Champions League';
+  }
   const fixtureCard = nf
     ? `<div class="card" style="padding:16px;margin-bottom:16px">
-        <div class="muted">${track === 'ucl' ? 'Champions League' : `Matchday ${s.domestic.matchday + 1} of ${s.domestic.total_matchdays}`}</div>
+        <div class="muted">${fixtureLabel}</div>
         <h3 style="margin:4px 0">${nf.is_home ? esc(s.team) + ' vs ' + esc(nf.opponent)
                                                : esc(nf.opponent) + ' vs ' + esc(s.team)}</h3>
       </div>`
@@ -181,8 +226,7 @@ async function renderDashboard() {
   const uclPanel = s.ucl ? `<div class="card" style="padding:16px;margin-top:16px">
       <h3 style="margin-top:0">Champions League</h3>
       ${uclRow(s.team, s.ucl.standings_row)}
-      ${s.ucl.league_phase_complete
-        ? '<p class="muted" style="margin-top:10px">League phase complete.</p>' : ''}
+      ${uclStatusHTML(s.ucl)}
     </div>` : '';
 
   body().innerHTML = `
@@ -241,6 +285,19 @@ function otherResultsHTML(others, standingsByIdBefore) {
   }).join('')}</div>`;
 }
 
+// After a knockout leg completes its tie (last leg played, result decided) --
+// see webapp/career.py's _resolve_tie. null for every other matchday,
+// including the first leg of a still-open two-legged tie.
+function tieDecisionHTML(td) {
+  if (!td) return '';
+  let detail = `${td.agg.us}–${td.agg.them} on aggregate`;
+  if (td.extra_time) detail += ' (after extra time)';
+  if (td.pens) detail += `, ${td.won ? 'won' : 'lost'} ${td.pens.us}–${td.pens.them} on penalties`;
+  return `<div class="card" style="padding:16px;margin-top:12px;border-left:4px solid ${td.won ? 'var(--green)' : 'var(--red)'}">
+      <b>${td.won ? '✅ Through' : '❌ Eliminated'}</b> — ${esc(detail)}
+    </div>`;
+}
+
 function renderResult(res) {
   const r = res.user_result;
   const byId = {}; (STATE.domestic.standings || []).forEach((row) => { byId[row.team_id] = row; });
@@ -266,8 +323,14 @@ function renderResult(res) {
       <div class="tl-mstats">${(r.stats || []).map(statRow).join('')}</div>
       ${(res.other_results || []).length ? `<div class="tl-sechdr">Elsewhere this matchday</div>
       ${otherResultsHTML(res.other_results, byId)}` : ''}
+      ${(res.skipped_ucl_opponents || []).length ? `<p class="muted" style="margin-top:10px">
+        Couldn't field ${res.skipped_ucl_opponents.map(esc).join(', ')} — skipped, no data available for
+        that squad.</p>` : ''}
+      ${tieDecisionHTML(res.tie_decision)}
       <button class="btn btn-primary" id="crContinue" style="margin-top:16px">
-        ${res.season_complete ? 'See final standings →' : 'Continue to next matchday →'}</button>
+        ${res.season_complete ? 'See final standings →'
+          : res.ucl_stage === 'knockout' || res.ucl_stage === 'champion' ? 'Continue →'
+          : 'Continue to next matchday →'}</button>
     </section>`;
 
   SQUAD = null; XI = null; TACTICS = null;     // re-seed from the freshly-played lineup next render
@@ -286,7 +349,8 @@ function renderResult(res) {
 
 function renderSeasonComplete(s) {
   const uclBit = s.ucl
-    ? `<h3 style="margin-top:20px">Champions League</h3>${uclRow(s.team, s.ucl.standings_row)}`
+    ? `<h3 style="margin-top:20px">Champions League</h3>${uclRow(s.team, s.ucl.standings_row)}
+       ${uclStatusHTML(s.ucl)}`
     : '';
   body().innerHTML = `<section class="card" style="padding:24px">
       <h3 style="margin-top:0">🏆 Season complete</h3>
