@@ -124,6 +124,15 @@ def _conn():
         user_id INTEGER PRIMARY KEY, team_id INTEGER, team_name TEXT,
         league_key TEXT, season TEXT, state TEXT,
         created_at TEXT, updated_at TEXT)""")
+    # A pre-dual-track deploy (c76ce29) created this table with an extra
+    # `matchday` column, since folded into state.domestic.matchday -- an
+    # existing prod file still has it (CREATE TABLE IF NOT EXISTS is a
+    # no-op once the table exists), which breaks every later INSERT (column
+    # count mismatch). Drop it once so the schema matches the code.
+    cols = [r[1] for r in con.execute("PRAGMA table_info(manager_career)").fetchall()]
+    if "matchday" in cols:
+        con.execute("ALTER TABLE manager_career DROP COLUMN matchday")
+        con.commit()
     return con
 
 
@@ -371,6 +380,12 @@ def get_career(user_id: int) -> dict:
         return {"available": False}
     team_id, team_name, league_key, season, state_raw, updated_at = row
     state = json.loads(state_raw)
+    if "domestic" not in state:
+        # A save from before the dual-track (domestic + UCL) refactor --
+        # its state has no "domestic"/"ucl" keys at all and can't be read
+        # forward. Treat it as gone rather than crashing the page.
+        delete_career(user_id)
+        return {"available": False}
     dom, ucl = state["domestic"], state.get("ucl")
 
     dom_next, ucl_next = _domestic_next(dom, team_id), _ucl_next(ucl)
