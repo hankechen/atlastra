@@ -28,7 +28,17 @@ function tblRows(rows) {
     : `<tr><td class="p muted">No data yet</td><td>—</td></tr>`;
 }
 
-function draftCard(p) {
+// Auto-generated posts now auto-publish (see webapp/auto_blog.py) -- this list is a
+// retroactive audit trail, not a pre-publish review queue. Status decides the action:
+// 'published' -> unpublish; 'draft' -> approve/discard (only reachable if something
+// left a row mid-flight, e.g. a crash between save and approve); 'discarded' -> none.
+function postCard(p) {
+  const actions = p.status === 'published'
+    ? `<button class="btn btn-ghost btn-sm" data-act="unpublish">⨯ Unpublish</button>`
+    : p.status === 'draft'
+    ? `<button class="btn btn-primary btn-sm" data-act="approve">✓ Approve &amp; publish</button>
+       <button class="btn btn-ghost btn-sm" data-act="discard">✕ Discard</button>`
+    : `<span class="muted">discarded</span>`;
   return `<div class="adm-draft" data-slug="${esc(p.slug)}">
     <div class="adm-draft-h">
       <span class="blog-emoji sm">${esc(p.emoji || '📝')}</span>
@@ -37,11 +47,11 @@ function draftCard(p) {
     <div class="adm-draft-meta">
       <span>${esc(p.player || '')}</span><span>·</span><span>${p.read_min || 3} min</span>
       <span>·</span><span>${esc(p.model || '')}</span><span>·</span><span>week ${esc(p.week || '')}</span>
+      <span>·</span><span>${esc(p.status || '')}</span>
     </div>
     <div class="adm-draft-actions">
-      <a class="btn btn-ghost btn-sm" href="/blogpost.html?slug=${encodeURIComponent(p.slug)}&preview=1" target="_blank">👁 Preview</a>
-      <button class="btn btn-primary btn-sm" data-act="approve">✓ Approve &amp; publish</button>
-      <button class="btn btn-ghost btn-sm" data-act="discard">✕ Discard</button>
+      <a class="btn btn-ghost btn-sm" href="/blogpost.html?slug=${encodeURIComponent(p.slug)}&preview=1" target="_blank">👁 View</a>
+      ${actions}
     </div>
   </div>`;
 }
@@ -51,13 +61,13 @@ async function blogAction(path, slug) {
   loadDrafts();
 }
 
-// Why the last check didn't produce a draft -- distinguishes "hasn't run yet" from
+// Why the last check didn't produce a post -- distinguishes "hasn't run yet" from
 // "ran and found nothing to say" from "ran and the AI call actually failed", which
 // otherwise all looked identical as an empty list. See blog.record_refresher_attempt.
 function lastAttemptNote(la) {
   if (!la) return 'The weekly auto-writer hasn’t run yet since the last restart.';
   const when = ago(new Date(la.checked_at).getTime() / 1000);
-  if (la.available) return `Last check ${when} drafted a post (already reviewed, or approved above).`;
+  if (la.available) return `Last check ${when} published a post (see below).`;
   const reason = la.skipped || 'unknown reason';
   const isFailure = /LLM|validation|Exception|Error/i.test(reason);
   return `${isFailure ? '⚠️' : '✓'} Last check ${when}: ${esc(reason)}` +
@@ -68,19 +78,25 @@ async function loadDrafts() {
   const el = document.getElementById('adm-drafts');
   if (!el) return;
   let d; try { d = await api('/api/admin/blog/drafts'); } catch { return; }
-  const drafts = (d && d.drafts) || [];
+  const posts = (d && d.posts) || [];
   el.innerHTML = `
     <div class="card-h" style="margin-bottom:12px">
-      <h3>Blog drafts awaiting review</h3>
+      <h3>Recent auto-written posts</h3>
       <button class="btn btn-ghost btn-sm" id="admGenNow">✨ Generate now</button>
     </div>
-    ${drafts.length ? drafts.map(draftCard).join('')
-      : `<div class="adm-err" style="padding:20px">No drafts pending. ${lastAttemptNote(d && d.last_attempt)}</div>`}`;
+    ${posts.length ? posts.map(postCard).join('')
+      : `<div class="adm-err" style="padding:20px">None yet. ${lastAttemptNote(d && d.last_attempt)}</div>`}`;
   el.querySelectorAll('.adm-draft').forEach((card) => {
     const slug = card.dataset.slug;
-    card.querySelector('[data-act="approve"]').onclick = () => blogAction('/api/admin/blog/approve', slug);
-    card.querySelector('[data-act="discard"]').onclick = () => {
+    const approve = card.querySelector('[data-act="approve"]');
+    const discard = card.querySelector('[data-act="discard"]');
+    const unpublish = card.querySelector('[data-act="unpublish"]');
+    if (approve) approve.onclick = () => blogAction('/api/admin/blog/approve', slug);
+    if (discard) discard.onclick = () => {
       if (confirm('Discard this draft? This can’t be undone.')) blogAction('/api/admin/blog/discard', slug);
+    };
+    if (unpublish) unpublish.onclick = () => {
+      if (confirm('Unpublish this post? It will come off the public site.')) blogAction('/api/admin/blog/unpublish', slug);
     };
   });
   const gen = document.getElementById('admGenNow');

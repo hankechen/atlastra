@@ -4,9 +4,15 @@ Atlastra blog — curated, data-driven articles.
 Posts are stored as structured "blocks" (p / h2 / quote / stat / table / list) so the
 frontend controls styling and everything stays crawlable/consistent. `blogpost.js`
 renders `p.html` as raw HTML because posts are "trusted" -- true for the hand-written
-SEED_POSTS below, and true for auto-generated ones ONLY because every one of those is
-held as a 'draft' until a signed-in admin approves it (see auto_blog.py); nothing
-auto-published, unreviewed, ever reaches this trust boundary.
+SEED_POSTS below, and true for auto-generated ones because auto_blog._valid_post()
+rejects anything whose "p" blocks contain any tag other than <b>/<i> (regex-enforced,
+verified with a repro) before the row is ever written -- THAT allowlist is the real
+trust boundary, not a human click.
+
+auto_blog.py auto-publishes every post it generates (no draft-review gate -- see its
+module docstring for why, and for the 2026-11-22 incident that prompted tightening the
+topic-selection + prompt rules instead of relying on a human catching it). unpublish_post()
+below is the retroactive escape hatch if a published post still needs pulling.
 
 Persistence: a small sqlite file (posts survive restarts/redeploys, unlike the old
 hardcoded-list-only version). SEED_POSTS ships in code (git history is its backup);
@@ -203,18 +209,20 @@ def list_posts() -> dict:
     return {"available": True, "posts": [_summary(p) for p in posts]}
 
 
-def list_drafts() -> dict:
-    """Admin-only: posts awaiting review, newest first, plus the weekly auto-writer's
-    most recent attempt (see record_refresher_attempt) -- so an empty draft list reads
-    as "checked recently, nothing to report" or "last attempt failed: <reason>" instead
-    of being silently indistinguishable from "hasn't run yet"."""
+def list_recent_generated(limit: int = 10) -> dict:
+    """Admin-only: the most recent auto-generated posts regardless of status (mostly
+    'published', now that auto_blog auto-publishes -- see its module docstring), each
+    with status included so the admin UI can offer "unpublish" on a live one. Plus the
+    weekly auto-writer's most recent attempt (see record_refresher_attempt) -- so an
+    empty list reads as "checked recently, nothing to report" or "last attempt failed:
+    <reason>" instead of being silently indistinguishable from "hasn't run yet"."""
     con = _conn()
     rows = con.execute(
         "SELECT slug, title, subtitle, author, date, read_min, emoji, image, tags, "
-        "player, body, status, model, week, created_at FROM posts WHERE status = 'draft' "
-        "ORDER BY created_at DESC").fetchall()
+        "player, body, status, model, week, created_at FROM posts "
+        "ORDER BY created_at DESC LIMIT ?", [int(limit)]).fetchall()
     con.close()
-    return {"available": True, "drafts": [_row_to_post(r) for r in rows],
+    return {"available": True, "posts": [_row_to_post(r) for r in rows],
             "last_attempt": last_refresher_attempt()}
 
 
@@ -265,6 +273,19 @@ def discard_post(slug: str) -> bool:
     con = _conn()
     cur = con.execute(
         "UPDATE posts SET status = 'discarded' WHERE slug = ? AND status = 'draft'", [slug])
+    con.commit()
+    ok = cur.rowcount > 0
+    con.close()
+    return ok
+
+
+def unpublish_post(slug: str) -> bool:
+    """Pull a live post back off the public site (-> 'discarded'). The retroactive
+    escape hatch now that auto_blog auto-publishes with no pre-publish human gate --
+    see auto_blog.py's module docstring."""
+    con = _conn()
+    cur = con.execute(
+        "UPDATE posts SET status = 'discarded' WHERE slug = ? AND status = 'published'", [slug])
     con.commit()
     ok = cur.rowcount > 0
     con.close()

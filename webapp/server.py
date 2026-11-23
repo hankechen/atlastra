@@ -1773,7 +1773,8 @@ class Handler(BaseHTTPRequestHandler):
                 return
             self._json(auth.submit_score(game, period, user["id"], user["username"], score))
             return
-        if u.path in ("/api/admin/blog/approve", "/api/admin/blog/discard", "/api/admin/blog/generate"):
+        if u.path in ("/api/admin/blog/approve", "/api/admin/blog/discard",
+                      "/api/admin/blog/unpublish", "/api/admin/blog/generate"):
             user = auth.user_for_token(self._cookie("atla_session"))
             if not user or not user.get("is_admin"):
                 self._json({"error": "Admins only."}, 403)
@@ -1782,6 +1783,8 @@ class Handler(BaseHTTPRequestHandler):
                 self._json({"ok": blog.approve_post(str(b.get("slug", ""))[:200])})
             elif u.path.endswith("/discard"):
                 self._json({"ok": blog.discard_post(str(b.get("slug", ""))[:200])})
+            elif u.path.endswith("/unpublish"):        # pull a bad auto-published post --
+                self._json({"ok": blog.unpublish_post(str(b.get("slug", ""))[:200])})  # see blog.py
             else:                                       # /generate -- manual trigger, e.g. to
                 gather = getattr(live_feed, "week_summary_data", None)  # test before the weekly
                 if gather is None:                                      # refresher's own run
@@ -2020,12 +2023,12 @@ class Handler(BaseHTTPRequestHandler):
                 return
             self._json(health.overview(DB_READ_ONLY))
             return
-        if u.path == "/api/admin/blog/drafts":         # auto-generated posts awaiting review
-            user = auth.user_for_token(self._cookie("atla_session"))
-            if not user or not user.get("is_admin"):
+        if u.path == "/api/admin/blog/drafts":         # recent auto-generated posts (any
+            user = auth.user_for_token(self._cookie("atla_session"))  # status) -- mostly
+            if not user or not user.get("is_admin"):                 # 'published' now, see blog.py
                 self._json({"error": "Admins only."}, 403)
                 return
-            self._json(blog.list_drafts())
+            self._json(blog.list_recent_generated())
             return
         if u.path == "/api/admin/blog/preview":        # a draft (or any post) by slug, admins only
             user = auth.user_for_token(self._cookie("atla_session"))
@@ -2344,13 +2347,11 @@ def _season_sim_refresher():
 
 
 def _blog_refresher():
-    """Once a week, write one auto-generated blog draft about the week's standout
-    performance -- see auto_blog.py. ALWAYS lands as a draft (never auto-published,
-    per the human-review gate blog.py's docstring explains), so this only ever adds
-    something for an admin to look at on /admin.html, never changes the public site
-    by itself. Checked on a daily cadence rather than sleeping a full week so a
-    restart near the boundary doesn't miss the week entirely; blog.week_has_post()
-    makes re-checking the same week a no-op."""
+    """Once a week, generate and PUBLISH one auto-generated blog post about the week's
+    standout performance -- see auto_blog.py's module docstring for why this is safe
+    without a human approval step. Checked on a daily cadence rather than sleeping a
+    full week so a restart near the boundary doesn't miss the week entirely;
+    blog.week_has_post() makes re-checking the same week a no-op."""
     import time
     from webapp.auto_blog import _iso_week
     BLOG_CHECK_EVERY = int(os.environ.get("ATLASTRA_BLOG_CHECK_EVERY", str(24 * 3600)))
@@ -2363,7 +2364,7 @@ def _blog_refresher():
                     res = auto_blog.generate_weekly_draft(d, gather())
                 blog.record_refresher_attempt(_iso_week(), res)
                 if res.get("available"):
-                    print(f"blog refresher: drafted '{res['slug']}' ({res['model']})", flush=True)
+                    print(f"blog refresher: published '{res['slug']}' ({res['model']})", flush=True)
                 else:
                     # Previously silent -- "already generated", "no standout performer",
                     # and a genuine LLM outage all looked identical from the outside.
@@ -2441,7 +2442,7 @@ if __name__ == "__main__":
         threading.Thread(target=_season_sim_refresher, daemon=True).start()
         print("season sim refresher: on (FotMob, Monte Carlo title/top-4/relegation odds)")
     threading.Thread(target=_blog_refresher, daemon=True).start()
-    print("blog refresher: on (weekly AI draft, held for admin review)")
+    print("blog refresher: on (weekly AI post, auto-published)")
     if live_feed.CACHE_MODE:
         threading.Thread(target=_preview_warmer, daemon=True).start()
         print(f"preview warmer: on (soonest {PREVIEW_WARM_N} upcoming, every {PREVIEW_WARM_EVERY}s)")

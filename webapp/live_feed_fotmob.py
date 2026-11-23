@@ -1869,7 +1869,7 @@ def week_summary_data() -> dict:
             perf.append({"name": pl.get("name"), "team": team, "opponent": opp,
                          "rating": round(r, 2), "goals": int(f.get("Goals") or 0),
                          "assists": int(f.get("Assists") or 0), "potm": bool(pl.get("isPotm")),
-                         "competition": c["competition"]})
+                         "competition": c["competition"], "ts": c["ts"]})
     perf.sort(key=lambda p: -p["rating"])
     top_perf, seen_p = [], set()
     for p in perf:                                       # one row per player (their best game)
