@@ -98,6 +98,31 @@ function uclRow(team, row) {
     </tr></tbody></table></div>`;
 }
 
+// The full 36-club league-phase table (ucl.table, see webapp/career.py's
+// _ucl_table_view): the real live UCL table with this club's row swapped for
+// the career record. Zone bar on the left = UEFA's real bands: 1-8 straight to
+// the Round of 16, 9-24 knockout playoff, 25+ out. Falls back to the
+// single-row view if the live table couldn't be fetched.
+function uclTable(ucl, team) {
+  const rows = ucl.table || [];
+  if (!rows.length) return uclRow(team, ucl.standings_row);
+  const zone = (k) => k <= 8 ? 'var(--green)' : k <= 24 ? 'var(--amber, #e0a800)' : 'transparent';
+  return `<div class="ltbl-wrap" style="max-height:520px;overflow-y:auto"><table class="ltbl"><thead><tr>
+      <th>#</th><th>Team</th><th>Pld</th><th>GD</th><th>Pts</th>
+    </tr></thead><tbody>${rows.map((r) =>
+      `<tr class="ltbl-row${r.is_user ? ' ucl' : ''}" style="cursor:default">
+        <td class="pos" style="border-left:3px solid ${zone(r.rank)}">${r.rank}</td>
+        <td class="tcell">${r.logo ? `<img src="${esc(r.logo)}" alt="" loading="lazy" style="width:18px;height:18px;vertical-align:middle;margin-right:6px">` : ''}<span class="tn">${r.is_user ? '<b>' + esc(r.team) + '</b>' : esc(r.team)}</span></td>
+        <td>${r.played ?? 0}</td>
+        <td class="${r.gd > 0 ? 'pos-n' : r.gd < 0 ? 'neg-n' : ''}">${r.gd > 0 ? '+' : ''}${r.gd}</td>
+        <td><b>${r.pts}</b></td>
+      </tr>`).join('')}</tbody></table></div>
+    <p class="muted" style="font-size:12px;margin-top:6px">
+      <span style="color:var(--green)">▌</span> 1–8 Round of 16 &nbsp;
+      <span style="color:var(--amber, #e0a800)">▌</span> 9–24 playoff &nbsp; 25+ out.
+      Other clubs show their real current record.</p>`;
+}
+
 // A completed knockout tie, from ucl.history -- see webapp/career.py's
 // _resolve_tie for the shape (round/opponent/agg/extra_time/pens/won).
 function tieHistoryRow(t) {
@@ -225,7 +250,7 @@ async function renderDashboard() {
 
   const uclPanel = s.ucl ? `<div class="card" style="padding:16px;margin-top:16px">
       <h3 style="margin-top:0">Champions League</h3>
-      ${uclRow(s.team, s.ucl.standings_row)}
+      ${uclTable(s.ucl, s.team)}
       ${uclStatusHTML(s.ucl)}
     </div>` : '';
 
@@ -349,7 +374,7 @@ function renderResult(res) {
 
 function renderSeasonComplete(s) {
   const uclBit = s.ucl
-    ? `<h3 style="margin-top:20px">Champions League</h3>${uclRow(s.team, s.ucl.standings_row)}
+    ? `<h3 style="margin-top:20px">Champions League</h3>${uclTable(s.ucl, s.team)}
        ${uclStatusHTML(s.ucl)}`
     : '';
   body().innerHTML = `<section class="card" style="padding:24px">

@@ -380,6 +380,37 @@ def _pick_track(dom_next, ucl_next) -> str | None:
     return "ucl" if ucl_next else None
 
 
+def _ucl_table_view(ucl: dict, team_name: str) -> list:
+    """The full 36-club league-phase table for display: the REAL live UCL
+    table with the user's own row swapped for their career record, re-sorted
+    -- the same substitution _start_ucl_bracket uses to seed the knockout, so
+    the rank shown here is the rank the bracket will actually use. Other
+    clubs' rows are their real current record (the UCL track doesn't simulate
+    other clubs' fixtures -- see module docstring). [] if the live table is
+    unavailable, so the page falls back to the single-row view."""
+    from webapp.server import _live_ucl_table
+    try:
+        field = _live_ucl_table()
+    except Exception:                                    # noqa: BLE001
+        field = []
+    if not field:
+        return []
+    sr = ucl["standings_row"]
+    rows = []
+    for r in field:
+        mine = r.get("id") == ucl.get("fotmob_id")
+        rows.append({"team": team_name if mine else r["name"], "logo": r.get("logo"),
+                     "played": sr["played"] if mine else r.get("played") or 0,
+                     "gd": sr["gd"] if mine else r.get("gd") or 0,
+                     "pts": sr["pts"] if mine else r.get("pts") or 0,
+                     "form": sr.get("form", [])[-5:] if mine else [],
+                     "is_user": mine})
+    rows.sort(key=lambda r: (-r["pts"], -r["gd"], r["team"]))
+    for i, r in enumerate(rows):
+        r["rank"] = i + 1
+    return rows
+
+
 def get_career(user_id: int) -> dict:
     scon = _conn()
     row = scon.execute(
@@ -404,6 +435,7 @@ def get_career(user_id: int) -> dict:
     ucl_out = None
     if ucl:
         ucl_out = {"stage": ucl["stage"], "standings_row": ucl["standings_row"],
+                  "table": _ucl_table_view(ucl, team_name),
                   "next_fixture": ucl_next, "results_log": ucl["results_log"],
                   "league_phase_complete": ucl["played_idx"] >= len(ucl["fixtures"]),
                   "rank": ucl.get("rank"), "bracket_path": ucl.get("bracket_path"),
