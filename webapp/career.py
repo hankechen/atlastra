@@ -228,13 +228,23 @@ def _start_ucl_track(d, team_name: str) -> dict | None:
     record + their own remaining fixtures, not a full 36-club table."""
     from webapp.server import _live_ucl_table
     field = _live_ucl_table()
-    mine = next((r for r in field if r["name"].strip().lower() == team_name.strip().lower()), None)
+    tid = d.find_team_id(team_name)
+    # Match on FotMob's own team id, not the name: our names come from
+    # Understat and differ from FotMob's for several real UCL clubs
+    # ("Bayern Munich" vs "Bayern München", "Paris Saint Germain" vs
+    # "Paris Saint-Germain", "Atletico Madrid", "RasenBallsport Leipzig"),
+    # which silently gave those clubs no Champions League track at all.
+    fm = d.con.execute("SELECT fotmob_team_id FROM team_logos WHERE team_id = ?",
+                       [tid]).fetchone()
+    fm_id = int(fm[0]) if fm and fm[0] is not None else None
+    mine = next((r for r in field if fm_id is not None and int(r["id"]) == fm_id), None) \
+        or next((r for r in field if r["name"].strip().lower() == team_name.strip().lower()), None)
     if not mine:
         return None
     rows = d.con.execute(
         "SELECT fotmob_match_id, is_home, opp_name, opp_fotmob_id, match_ts "
         "FROM team_ucl_fixtures_fotmob WHERE team_id = ? ORDER BY match_ts",
-        [d.find_team_id(team_name)]).fetchall()
+        [tid]).fetchall()
     fixtures = [{"fotmob_match_id": fid, "is_home": bool(is_home), "opp_name": opp_name,
                 "opp_fotmob_id": opp_fid, "match_ts": ts}
                for fid, is_home, opp_name, opp_fid, ts in rows]
