@@ -17,10 +17,12 @@ Only relative-path requests to www.fotmob.com are signed; the per-stat lists on
 data.fotmob.com are a public CDN and need no header.
 """
 import base64
+import datetime
 import hashlib
 import json
 import re
 import time
+from urllib.parse import urljoin
 
 import tls_requests
 
@@ -30,8 +32,22 @@ HOME = "https://www.fotmob.com"
 _FALLBACK_FOO = "production:c99cd39d6f05ac2979915be4c21d80b92fb25d84"
 _FALLBACK_SECRET = None  # extraction is reliable; no hardcoded lyrics fallback
 
-_APP_RE = re.compile(r'src="(/_next/static/chunks/pages/_app-[^"]+\.js)"')
+# Nov 2026: the chunk moved to a CDN and is now referenced by ABSOLUTE url
+# (https://static.fotmob.com/_next/...), not a relative /_next/... path -- accept both.
+_APP_RE = re.compile(r'src="((?:https?://[^"]*)?/_next/static/chunks/pages/_app-[^"]+\.js)"')
 _FOO_RE = re.compile(r'foo:"(production:[0-9a-f]+)"')
+# Nov 2026 shape: the x-mas body literal is {url:e,code:t.getTime(),foo:"...",buildTime:"..."}
+# and the secret is inlined straight into the signature template literal:
+#   o=u(`${JSON.stringify(n)}<64-hex secret>`)
+# Extra string-valued body fields after `code` (foo, buildTime, whatever comes next)
+# are captured generically so a newly added field doesn't silently break signing.
+_BODY_RE = re.compile(r'\{url:[\w$]+,code:[^,]+,((?:[\w$]+:"[^"]*",?)+)\}')
+_BODY_FIELD_RE = re.compile(r'([\w$]+):"([^"]*)"')
+_INLINE_SECRET_RE = re.compile(r'\$\{JSON\.stringify\([\w$]+\)\}((?:[^`\\$]|\\.)+)`')
+# Also Nov 2026: a second header, fotmob-client = MD5(<UTC yyyyMMdd> + "<suffix>").upper(),
+# built as u(`${e}nnarbfotmob`) where e is today's UTC date. Optional -- if the
+# pattern disappears we just stop sending it.
+_CLIENT_RE = re.compile(r'\["fotmob-client"\]=\([\w$]+=[\w$]+\(\),[\w$]+\(`\$\{[\w$]+\}([^`$]+)`\)\)')
 # The secret used to be a quoted string literal immediately before a `.concat()`
 # chain building the signature; FotMob's Oct 2026 bundle switched the whole
 # signature call to a template literal (`${JSON.stringify(r)}${c}`), with the
@@ -50,6 +66,8 @@ class FotmobAuth:
     def __init__(self):
         self._foo = None
         self._secret = None
+        self._extra = {}          # body fields after foo (e.g. buildTime)
+        self._client_suffix = None
 
     # ---- signing material -------------------------------------------------
     def _ensure(self) -> None:
@@ -71,40 +89,62 @@ class FotmobAuth:
         m = _APP_RE.search(html)
         if not m:
             raise ValueError("could not locate _app chunk")
-        js = tls_requests.get(HOME + m.group(1), timeout=25).text
+        js = tls_requests.get(urljoin(HOME + "/", m.group(1)), timeout=25).text
         foo = _FOO_RE.search(js)
         if not foo:
             raise ValueError("could not parse foo from _app chunk")
-        # The secret-assignment pattern is free to shift shape release to release
-        # (it already has once -- see _SECRET_RE's comment); the file-wide search
-        # can hit unrelated long backtick strings elsewhere in a 500KB+ bundle, so
-        # scope it to the same closure as `foo` by searching backward from foo's
-        # position and taking the NEAREST preceding match, not the file's first.
-        window_start = max(0, foo.start() - 10000)
-        sec_matches = list(_SECRET_RE.finditer(js, window_start, foo.start()))
-        if not sec_matches:
+
+        extra = {}
+        body = _BODY_RE.search(js, max(0, foo.start() - 200), foo.end() + 400)
+        if body:
+            extra = {k: v for k, v in _BODY_FIELD_RE.findall(body.group(1)) if k != "foo"}
+
+        secret = None
+        inline = _INLINE_SECRET_RE.search(js, foo.end(), foo.end() + 600)
+        if inline:
+            secret = inline.group(1)
+        else:
+            # Oct 2026 shape: the secret is a separate backtick literal assigned to a
+            # short identifier in the same closure. The file-wide search can hit
+            # unrelated long backtick strings elsewhere in a 500KB+ bundle, so scope
+            # it to the window before `foo` and take the NEAREST preceding match.
+            window_start = max(0, foo.start() - 10000)
+            sec_matches = list(_SECRET_RE.finditer(js, window_start, foo.start()))
+            if sec_matches:
+                secret = sec_matches[-1].group(1)
+        if not secret:
             raise ValueError("could not parse secret from _app chunk")
+
+        client = _CLIENT_RE.search(js, max(0, foo.start() - 3000), foo.start())
         self._foo = foo.group(1)
-        # group(1) is raw template-literal content (real newlines, not JSON-escaped)
-        # -- only backtick/backslash need unescaping, unlike the old quoted-string
-        # shape which was valid JSON.
-        raw = sec_matches[-1].group(1)
-        self._secret = raw.replace("\\`", "`").replace("\\\\", "\\")
+        self._extra = extra
+        self._client_suffix = client.group(1) if client else None
+        # raw template-literal content -- only backtick/backslash need unescaping.
+        self._secret = secret.replace("\\`", "`").replace("\\\\", "\\")
 
     # ---- public API -------------------------------------------------------
     def xmas(self, path: str) -> str:
         """Return the x-mas token for a relative API path (e.g. '/api/data/leagues?id=47')."""
         self._ensure()
-        body = {"url": path, "code": int(time.time() * 1000), "foo": self._foo}
+        body = {"url": path, "code": int(time.time() * 1000), "foo": self._foo, **self._extra}
         body_json = json.dumps(body, separators=(",", ":"), ensure_ascii=False)
         signature = hashlib.md5((body_json + self._secret).encode("utf-8")).hexdigest().upper()
         token = json.dumps({"body": body, "signature": signature},
                            separators=(",", ":"), ensure_ascii=False)
         return base64.b64encode(token.encode("utf-8")).decode()
 
+    def headers(self, path: str) -> dict:
+        """All signing headers the browser sends for a relative API path."""
+        h = {"x-mas": self.xmas(path)}
+        if self._client_suffix:
+            day = datetime.datetime.now(datetime.timezone.utc).strftime("%Y%m%d")
+            h["fotmob-client"] = hashlib.md5(
+                (day + self._client_suffix).encode("utf-8")).hexdigest().upper()
+        return h
+
     def get(self, path: str, timeout: int = 25):
         """GET a signed www.fotmob.com API path and return parsed JSON."""
-        r = tls_requests.get(HOME + path, headers={"x-mas": self.xmas(path)}, timeout=timeout)
+        r = tls_requests.get(HOME + path, headers=self.headers(path), timeout=timeout)
         r.raise_for_status()
         return r.json()
 

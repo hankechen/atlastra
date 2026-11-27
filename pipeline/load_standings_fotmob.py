@@ -50,16 +50,18 @@ def _int(v):
         return None
 
 
-def _fetch() -> tuple[list, list]:
-    """(standings_rows, leader_rows) across the 5 top-5 leagues, one FotMob
-    call per league."""
-    standings, leaders, ua = [], [], datetime.utcnow()
+def _fetch() -> tuple[list, list, list]:
+    """(standings_rows, leader_rows, ok_league_keys) across the 5 top-5
+    leagues, one FotMob call per league. ok_league_keys lists only leagues
+    whose call actually succeeded, so refresh() can leave the rest alone."""
+    standings, leaders, ok, ua = [], [], [], datetime.utcnow()
     for league_key, league_id in FOTMOB_LEAGUE_IDS.items():
         try:
             data = _auth.get(f"/api/data/leagues?id={league_id}")
         except Exception as e:                          # noqa: BLE001
             print(f"  ! {league_key}: {type(e).__name__} {str(e)[:80]}", flush=True)
             continue
+        ok.append(league_key)
         blocks = data.get("table") or []
         if blocks:
             table = ((blocks[0].get("data") or {}).get("table") or {}).get("all") or []
@@ -82,13 +84,23 @@ def _fetch() -> tuple[list, list]:
             # "Brighton and Hove Albion"); the crest URL just needs the id.
             leaders.append((league_key, key, int(part["id"]), part.get("name"),
                             _int(part.get("teamId")), float(part["value"]), ua))
-    return standings, leaders
+    return standings, leaders, ok
 
 
 def refresh() -> int:
     """Rebuild team_standings_fotmob + player_stat_leaders_fotmob wholesale
     from FotMob. Returns the standings row count."""
-    standings, leaders = _fetch()
+    standings, leaders, ok = _fetch()
+    # Only replace rows for leagues FotMob actually answered for. This used to
+    # wipe the whole table first, so a FotMob signing break (Nov 2026) left
+    # every league with NO standings at all, which took Manager Career Mode and
+    # Season Sim down sitewide, instead of just leaving the last good table
+    # slightly stale.
+    ok = [k for k in ok if any(r[0] == k for r in standings)]
+    if not ok:
+        return 0
+    standings = [r for r in standings if r[0] in ok]
+    marks = ",".join(["?"] * len(ok))
     con = connect_retry(DB_PATH, read_only=False)
     try:
         con.execute(f"""CREATE TABLE IF NOT EXISTS team_standings_fotmob (
@@ -96,17 +108,18 @@ def refresh() -> int:
             draws INTEGER, losses INTEGER, goals_for INTEGER, goals_against INTEGER,
             goal_difference INTEGER, points INTEGER, position INTEGER,
             updated_at TIMESTAMP)""")
-        con.execute("DELETE FROM team_standings_fotmob")
+        con.execute(f"DELETE FROM team_standings_fotmob WHERE league_key IN ({marks})", ok)
         if standings:
             con.executemany(
                 f"INSERT INTO team_standings_fotmob ({','.join(COLS)}) "
                 f"VALUES ({','.join(['?'] * len(COLS))})", standings)
 
-        con.execute("DROP TABLE IF EXISTS player_stat_leaders_fotmob")
-        con.execute("""CREATE TABLE player_stat_leaders_fotmob (
+        con.execute("""CREATE TABLE IF NOT EXISTS player_stat_leaders_fotmob (
             league_key VARCHAR, stat_key VARCHAR, fotmob_player_id BIGINT,
             player_name VARCHAR, fotmob_team_id BIGINT, value DOUBLE,
             updated_at TIMESTAMP)""")
+        leaders = [r for r in leaders if r[0] in ok]
+        con.execute(f"DELETE FROM player_stat_leaders_fotmob WHERE league_key IN ({marks})", ok)
         if leaders:
             con.executemany(
                 f"INSERT INTO player_stat_leaders_fotmob ({','.join(LEADER_COLS)}) "
