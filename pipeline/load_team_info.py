@@ -251,6 +251,16 @@ def load_team_info() -> None:
         ok += 1
         time.sleep(RATE_LIMIT_SEC)
 
+    # Every table below is dropped and rebuilt wholesale, so a run where FotMob
+    # mostly failed (e.g. the Nov 2026 signing break) used to replace good data
+    # with nothing -- empty squads, team pages, and no fixtures, which broke
+    # Manager Career Mode and Season Sim sitewide. Keep the last good snapshot
+    # unless nearly every club actually came back.
+    if ok < 0.8 * len(teams):
+        print(f"team info: only {ok}/{len(teams)} clubs fetched -- keeping previous "
+              f"tables untouched.", flush=True)
+        return
+
     con = connect_retry(DB_PATH, read_only=False)
     con.execute("DROP TABLE IF EXISTS team_meta")
     con.execute("""CREATE TABLE team_meta
