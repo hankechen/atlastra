@@ -34,6 +34,7 @@ let STATE = null;        // last /api/career/state (or /advance) payload
 let SQUAD = null;        // {squad, roles, role_defaults, tactic_keys} for the lineup editor
 let XI = null;           // editable copy of the xi wire array
 let TACTICS = null;      // editable copy of the tactics body
+let FORMATION = null;    // formation dropdown value ('Custom' once players are dragged off a preset)
 
 // ---------------- start screen ----------------
 async function renderStart() {
@@ -311,8 +312,37 @@ document.addEventListener('pointerup', (e) => {
     a.family = fam.family; a.line = fam.line;
     a.role = (SQUAD.role_defaults || {})[fam.family] || Object.keys((SQUAD.roles || {})[fam.family] || {})[0] || '';
   }
+  setFormation('Custom');                                     // no longer a stock shape
   renderPitch();
 });
+
+// Formation dropdown -- same behaviour as Tactics Lab's: picking a preset rebuilds the
+// best XI for that shape from the squad; dragging a player off it flips it to 'Custom'.
+function formationOptions() {
+  const list = [...(SQUAD.formations || [])];
+  if (FORMATION && !list.includes(FORMATION)) list.push(FORMATION);
+  return list.map((f) => `<option${f === FORMATION ? ' selected' : ''}>${esc(f)}</option>`).join('');
+}
+function setFormation(v) {
+  FORMATION = v;
+  const fs = document.getElementById('crFormSel');
+  if (!fs) return;
+  if (!Array.from(fs.options).some((o) => o.value === v)) fs.add(new Option(v, v));
+  fs.value = v;
+}
+async function changeFormation(v) {
+  if (v === 'Custom') return;
+  const fs = document.getElementById('crFormSel');
+  fs.disabled = true;
+  let r;
+  try { r = await api(`/api/tactics/squad?team=${encodeURIComponent(STATE.team)}&formation=${encodeURIComponent(v)}`); }
+  catch { r = null; }
+  fs.disabled = false;
+  if (!r || !r.available || !(r.xi || []).length) { setFormation(FORMATION); return; }
+  XI = r.xi; SQUAD.squad = r.squad || SQUAD.squad;
+  setFormation(r.formation || v);
+  renderPitch();
+}
 
 function lineupHTML() {
   const sliders = (SQUAD.tactic_keys || []).map((k) => `<div class="tl-slider">
@@ -320,6 +350,8 @@ function lineupHTML() {
       <input type="range" min="0" max="100" value="${TACTICS[k]}" data-k="${k}" class="cr-tactic">
     </div>`).join('');
   return `<div class="cr-lineup">
+      <label class="tl-ctl" style="max-width:220px"><span>Formation</span>
+        <select id="crFormSel">${formationOptions()}</select></label>
       <div class="muted" style="font-size:12px">Drag to reposition · drop on a player to swap · tap to change role or player</div>
       <div class="tl-pitch" id="crPitch"></div>
       <div class="cr-lineup-tac">${sliders}</div>
@@ -327,6 +359,7 @@ function lineupHTML() {
 }
 function wireLineupEditor() {
   renderPitch();
+  document.getElementById('crFormSel').onchange = (e) => changeFormation(e.target.value);
   document.querySelectorAll('.cr-tactic').forEach((inp) => {
     inp.oninput = () => {
       TACTICS[inp.dataset.k] = +inp.value;
@@ -351,6 +384,12 @@ async function renderDashboard() {
     }
     SQUAD = sq;
     XI = s.last_xi || sq.xi;
+    // Which preset the saved lineup is, for the dropdown: saved explicitly since this
+    // feature; for older saves, it's the default shape if the slots still line up with it.
+    const sameShape = (a, b) => a && b && a.length === b.length &&
+      a.every((x, i) => x.id === b[i].id && x.x === b[i].x && x.y === b[i].y);
+    FORMATION = s.last_xi ? (s.last_formation || (sameShape(s.last_xi, sq.xi) ? sq.formation : 'Custom'))
+                          : sq.formation;
     TACTICS = s.last_tactics || sq.tactic_defaults;
   }
 
@@ -412,7 +451,7 @@ async function playMatchday() {
   btn.disabled = true; btn.textContent = 'Simulating…';
   let res;
   try {
-    res = await apiPost('/api/career/advance', { xi: XI, tactics: TACTICS });
+    res = await apiPost('/api/career/advance', { xi: XI, tactics: TACTICS, formation: FORMATION });
     if (!res.available) throw new Error(res.error || 'Could not play the matchday.');
   } catch (e) {
     document.getElementById('crPlayErr').textContent = e.message;
@@ -480,7 +519,7 @@ function renderResult(res) {
           : 'Continue to next matchday →'}</button>
     </section>`;
 
-  SQUAD = null; XI = null; TACTICS = null;     // re-seed from the freshly-played lineup next render
+  SQUAD = null; XI = null; TACTICS = null; FORMATION = null;     // re-seed from the freshly-played lineup next render
   document.getElementById('crContinue').onclick = async () => {
     // Re-fetch rather than patch STATE in place: simpler than threading the
     // just-played xi/tactics back into a synthetic state object, and this

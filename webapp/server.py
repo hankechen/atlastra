@@ -1940,7 +1940,8 @@ class Handler(BaseHTTPRequestHandler):
                 if u.path.endswith("/start"):
                     res = career.start_career(d, user["id"], str(b.get("team", "")))
                 else:
-                    res = career.advance_matchday(d, user["id"], b.get("xi"), b.get("tactics"))
+                    res = career.advance_matchday(d, user["id"], b.get("xi"), b.get("tactics"),
+                                                   b.get("formation"))
             self._json(res, 200 if res.get("available") else 400)
             return
         if u.path == "/api/tactics/ucl":               # Tactics Lab: play a Champions League run

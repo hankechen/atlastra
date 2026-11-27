@@ -451,6 +451,7 @@ def get_career(user_id: int) -> dict:
                         "next_fixture": dom_next, "results_log": dom["results_log"]},
             "ucl": ucl_out, "next_track": track,
             "last_xi": state.get("last_xi"), "last_tactics": state.get("last_tactics"),
+            "last_formation": state.get("last_formation"),
             "updated_at": updated_at}
 
 
@@ -706,7 +707,8 @@ def _resolve_tie(d, team_name: str, ucl: dict, xi_wire: list, tactics_body: dict
     return decision
 
 
-def advance_matchday(d, user_id: int, xi_wire: list, tactics_body: dict) -> dict:
+def advance_matchday(d, user_id: int, xi_wire: list, tactics_body: dict,
+                     formation: str | None = None) -> dict:
     """Play whichever track (domestic or UCL) has the chronologically sooner
     next fixture for this club. See module docstring for the dual-track
     design and why UCL's 'other fixtures' aren't simulated."""
@@ -802,6 +804,9 @@ def advance_matchday(d, user_id: int, xi_wire: list, tactics_body: dict) -> dict
                "error": "Could not resolve any remaining Champions League opponent right now."}
 
     state["last_xi"], state["last_tactics"] = xi_wire, tactics_body
+    # Display-only: which formation dropdown entry to show next matchday
+    # ("Custom" once players were dragged off a preset shape).
+    state["last_formation"] = str(formation)[:20] if formation else None
     scon.execute("UPDATE manager_career SET state = ?, updated_at = ? WHERE user_id = ?",
                 [json.dumps(state), _now(), user_id])
     scon.commit()
