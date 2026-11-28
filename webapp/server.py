@@ -2483,6 +2483,33 @@ def _national_warmer():
         time.sleep(NAT_WARM_EVERY)
 
 
+# The home page fires these exact requests on every visit (keys must match the
+# browser's raw query string). Recompute them just before their cache entry
+# expires so visitors never pay a cold-query hit (1-6s on this RAM-starved box).
+_HOT_KEYS = ["/api/live?recent=40&upcoming=20", "/api/team_of_week", "/api/discover",
+             "/api/overview", "/api/rankings?limit=10", "/api/spotlight",
+             "/api/highlights?period=day", "/api/highlights?period=week",
+             "/api/highlight_players"] + [
+    "/api/standings?league=" + quote(k) for k in
+    ("ENG-Premier League", "ESP-La Liga", "ITA-Serie A", "GER-Bundesliga", "FRA-Ligue 1")]
+
+
+def _hot_warmer():
+    time.sleep(30)                              # let startup refreshers go first
+    while True:
+        for key in _HOT_KEYS:
+            path, _, query = key.partition("?")
+            ttl = _api_ttl(path)
+            hit = _API_CACHE.get(key)
+            if not ttl or (hit and hit[0] - time.time() > 6):
+                continue
+            try:
+                _api_cache_put(key, jdumps(api(path, parse_qs(query))).encode(), ttl)
+            except Exception as e:              # noqa: BLE001
+                print(f"hot warmer {key}: {type(e).__name__}: {str(e)[:100]}", flush=True)
+        time.sleep(4)
+
+
 if __name__ == "__main__":
     print(f"Atlastra UI -> http://localhost:{PORT}  (Ctrl-C to stop)")
     # Open the warehouse before the first request rather than during it: the pool
@@ -2516,4 +2543,7 @@ if __name__ == "__main__":
         print(f"preview warmer: on (soonest {PREVIEW_WARM_N} upcoming, every {PREVIEW_WARM_EVERY}s)")
         threading.Thread(target=_national_warmer, daemon=True).start()
         print(f"national warmer: on (all national teams, every {NAT_WARM_EVERY}s)")
+    if os.environ.get("ATLASTRA_NO_HOT_WARM") != "1":
+        threading.Thread(target=_hot_warmer, daemon=True).start()
+        print("hot-path warmer: on (home page API responses kept pre-computed)")
     ThreadingHTTPServer(("127.0.0.1", PORT), Handler).serve_forever()
