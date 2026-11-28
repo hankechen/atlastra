@@ -1655,6 +1655,39 @@ def player_form(pid: int, limit: int = 8) -> dict:
 _PBIO_CACHE: dict[int, tuple] = {}                     # pid -> (expiry, payload)
 
 
+# League + UCL (the profile's "Combined" scope): top-5 league ids + FotMob's UCL id.
+_COMBINED_COMP_IDS = {47, 87, 55, 54, 53, 42}
+
+
+def _season_avg_rating(d: dict) -> dict:
+    """Average FotMob match rating for the CURRENT season across league + UCL, from
+    playerData.recentMatches (every match, all competitions, each with its rating).
+    Falls back to FotMob's own league-only season rating (mainLeague) when the match
+    list has no rated combined-scope games this season."""
+    now = datetime.now(timezone.utc)
+    start = datetime((now.year if now.month >= 7 else now.year - 1), 7, 1, tzinfo=timezone.utc)
+    ratings = []
+    for m in (d or {}).get("recentMatches") or []:
+        if m.get("leagueId") not in _COMBINED_COMP_IDS or not m.get("playedInMatch"):
+            continue
+        try:
+            when = datetime.fromisoformat((m.get("matchDate") or {}).get("utcTime", "").replace("Z", "+00:00"))
+            r = float((m.get("ratingProps") or {}).get("rating"))
+        except (TypeError, ValueError):
+            continue
+        if when >= start and r > 0:
+            ratings.append(r)
+    if ratings:
+        return {"avg_rating": round(sum(ratings) / len(ratings), 2),
+                "avg_rating_apps": len(ratings), "avg_rating_scope": "League + UCL"}
+    ml = (d or {}).get("mainLeague") or {}
+    for st in ml.get("stats") or []:
+        if (st.get("title") or "").lower() == "rating" and st.get("value"):
+            return {"avg_rating": float(st["value"]), "avg_rating_apps": None,
+                    "avg_rating_scope": ml.get("leagueName") or "League"}
+    return {"avg_rating": None}
+
+
 def player_bio(pid: int) -> dict:
     """Preferred foot + height for a FotMob player id (from playerData.playerInformation).
     Cheap facts FotMob has that our DB doesn't. Cached 24h."""
@@ -1684,7 +1717,8 @@ def player_bio(pid: int) -> dict:
            "foot": (str(foot).title() if foot else None),
            "height_cm": int(height_cm) if height_cm else None,
            "height": (val("height") or None)}
-    _PBIO_CACHE[pid] = (time.time() + 86400, out)
+    out.update(_season_avg_rating(d))
+    _PBIO_CACHE[pid] = (time.time() + 6 * 3600, out)   # rating moves weekly; 6h is plenty
     return out
 
 
