@@ -1,0 +1,8 @@
+atlastra.dedyn.io, 16-59-15-84.sslip.io {
+	encode zstd gzip
+	reverse_proxy 127.0.0.1:8000
+}
+
+atlastra.duckdns.org {
+	redir https://atlastra.dedyn.io{uri} permanent
+}

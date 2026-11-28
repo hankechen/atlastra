@@ -1192,7 +1192,51 @@ CT = {".html": "text/html", ".css": "text/css", ".js": "application/javascript",
       ".webmanifest": "application/manifest+json"}
 
 
-_ML_PRED_CACHE: dict = {}                                 # (home_tid, away_tid) -> (expiry, pred)
+# ---- short-lived response cache for the public, cookie-less /api/* routes ------
+# The box has ~1GB RAM and leans on swap, so a cold DuckDB query can take 1-3s while
+# the same query a moment later takes ~0.2s. Every visitor to the home page fires the
+# same ~10 queries, so caching the encoded JSON for a minute or two makes nearly all
+# of them instant. TTLs are kept well under each data source's refresh cadence
+# (standings 30 min, team info 6h); live/match data gets 15s (pages poll every 30s).
+# Routes that poll async AI jobs or change via admin actions are never cached.
+_API_NO_CACHE = ("/api/scout_report", "/api/signature_skills", "/api/player_video",
+                 "/api/blog", "/api/weekly_recap", "/api/ask", "/api/tactics/sim")
+_API_SHORT = ("/api/live", "/api/match", "/api/worldcup", "/api/fixture_preview")
+_API_CACHE: dict = {}                       # key -> (expiry, body bytes)
+_API_CACHE_LOCK = threading.Lock()
+_API_CACHE_MAX_ITEMS = 400
+_API_CACHE_MAX_BODY = 1_000_000            # don't hold huge payloads in a 1GB box
+
+
+def _api_ttl(path: str) -> int:
+    if path.startswith(_API_NO_CACHE):
+        return 0
+    if path.startswith(_API_SHORT):
+        return 15
+    return 120
+
+
+def _api_cache_get(key: str):
+    hit = _API_CACHE.get(key)
+    if hit and hit[0] > time.time():
+        return hit[1]
+    return None
+
+
+def _api_cache_put(key: str, body: bytes, ttl: int) -> None:
+    if len(body) > _API_CACHE_MAX_BODY:
+        return
+    now = time.time()
+    with _API_CACHE_LOCK:
+        if len(_API_CACHE) >= _API_CACHE_MAX_ITEMS:
+            for k in [k for k, v in _API_CACHE.items() if v[0] <= now]:
+                del _API_CACHE[k]
+            while len(_API_CACHE) >= _API_CACHE_MAX_ITEMS:   # oldest-inserted first
+                del _API_CACHE[next(iter(_API_CACHE))]
+        _API_CACHE[key] = (now + ttl, body)
+
+
+_ML_PRED_CACHE: dict = {}                               # (home_tid, away_tid) -> (expiry, pred)
 
 
 def _ml_match_prediction(eid: int):
@@ -1672,8 +1716,10 @@ class Handler(BaseHTTPRequestHandler):
         self.send_response(code)
         self.send_header("Content-Type", ctype)
         self.send_header("Content-Length", str(len(body)))
-        # dev server: never let the browser serve a stale JS/CSS/HTML asset
-        self.send_header("Cache-Control", "no-store, must-revalidate")
+        # default: never let the browser serve a stale API payload / asset. Static
+        # files override this (ETag revalidation, or long max-age for media).
+        if not any(k == "Cache-Control" for k, _ in (extra_headers or [])):
+            self.send_header("Cache-Control", "no-store, must-revalidate")
         # stamp a first-time visitor with an anonymous id (usage analytics only)
         nv = getattr(self, "_new_vid", None)
         if nv:
@@ -2108,8 +2154,14 @@ class Handler(BaseHTTPRequestHandler):
             return
         if u.path.startswith("/api/"):
             try:
-                data = api(u.path, parse_qs(u.query))
-                self._send(200, jdumps(data).encode(), "application/json")
+                ttl = _api_ttl(u.path)
+                key = u.path + "?" + u.query
+                body = _api_cache_get(key) if ttl else None
+                if body is None:
+                    body = jdumps(api(u.path, parse_qs(u.query))).encode()
+                    if ttl:
+                        _api_cache_put(key, body, ttl)
+                self._send(200, body, "application/json")
             except Exception as e:  # noqa: BLE001
                 self._send(404 if isinstance(e, KeyError) else 500,
                            json.dumps({"error": str(e)}).encode(), "application/json")
@@ -2138,6 +2190,21 @@ class Handler(BaseHTTPRequestHandler):
         if not str(f).startswith(str(FRONTEND)) or not f.is_file():
             self._send(404, b"Not found", "text/plain")
             return
+        # Revalidate-don't-refetch: JS/CSS/HTML are re-checked every load (so a deploy
+        # shows up immediately) but come back as a tiny 304 when unchanged; images and
+        # video rarely change and get cached for a week.
+        st = f.stat()
+        etag = f'"{st.st_mtime_ns:x}-{st.st_size:x}"'
+        if f.suffix in (".png", ".jpg", ".jpeg", ".webp", ".svg", ".mp4", ".ico"):
+            cache_h = [("Cache-Control", "public, max-age=604800"), ("ETag", etag)]
+        else:
+            cache_h = [("Cache-Control", "no-cache"), ("ETag", etag)]
+        if f.suffix != ".html" and self.headers.get("If-None-Match") == etag:
+            self.send_response(304)
+            for k, v in cache_h:
+                self.send_header(k, v)
+            self.end_headers()
+            return
         if f.suffix == ".html":                        # count real page views (not JS/CSS/img)
             admin.record_hit("/" + rel, "page", vid)
             # rewrite the JS-rendered shell's <head> with a real title, description,
@@ -2145,7 +2212,7 @@ class Handler(BaseHTTPRequestHandler):
             body = seo.inject_head(f.read_bytes(), rel, parse_qs(u.query), u.path)
             self._send(200, body, "text/html")
             return
-        self._send(200, f.read_bytes(), CT.get(f.suffix, "application/octet-stream"))
+        self._send(200, f.read_bytes(), CT.get(f.suffix, "application/octet-stream"), cache_h)
 
 
 # FotMob's x-mas signing + tls_requests' Go TLS-client binding are not safe under
