@@ -1769,6 +1769,82 @@ def player_percentiles(pid: int) -> dict:
     return out
 
 
+# --- Live per-competition detail stats for the profile tiles ----------------------
+# The profile's live 2026/27 overlay (analytics.queries._player_stat_scopes) is built
+# from FotMob's public per-stat leaderboards, which have no duels list at all and drop
+# anyone under ~150 minutes from the tackles/interceptions/passes lists -- so those
+# tiles were blank. Each player's own FotMob page has every one of them, split per
+# competition (statSeasons[0].tournaments -> entryId '0-0', '0-1', ...), so read the
+# current season's league entry and UCL entry directly. Cached 6h.
+_PDETAIL_CACHE: dict[int, tuple] = {}
+_PDETAIL_TITLES = {
+    "Minutes": "minutes", "Shots": "shots", "Duels won": "duels_won",
+    "Duels won %": "duels_won_pct", "Tackles": "tackles", "Interceptions": "interceptions",
+    "Accurate passes": "passes_completed", "Pass accuracy": "pass_accuracy_pct",
+}
+_TOP5_IDS = {47, 87, 55, 54, 53}
+_UCL_ID = 42
+
+
+def _detail_values(section: dict) -> dict:
+    """Pull our tile keys out of a playerStats-shaped block (topStatCard + statsSection)."""
+    out = {}
+    items = list(((section or {}).get("topStatCard") or {}).get("items") or [])
+    for grp in ((section or {}).get("statsSection") or {}).get("items") or []:
+        items += grp.get("items") or []
+    for it in items:
+        key = _PDETAIL_TITLES.get(it.get("title"))
+        if not key or key in out:
+            continue
+        try:
+            v = float(str(it.get("statValue")).replace(",", ""))
+        except (TypeError, ValueError):
+            continue
+        out[key] = round(v) if key.endswith("_pct") else v
+    return out
+
+
+def player_live_detail(pid: int) -> dict:
+    """{available, league:{...}, ucl:{...}} current-season totals for the tile stats the
+    leaderboard overlay can't supply. A competition the player hasn't featured in this
+    season is simply absent."""
+    try:
+        pid = int(pid)
+    except (TypeError, ValueError):
+        return {"available": False}
+    hit = _PDETAIL_CACHE.get(pid)
+    if hit and hit[0] > time.time():
+        return hit[1]
+    try:
+        d = _auth.get(f"/api/data/playerData?id={pid}")
+    except Exception:                                    # noqa: BLE001
+        return {"available": False}
+    seasons = (d or {}).get("statSeasons") or []
+    now = datetime.now(timezone.utc)
+    cur = f"{now.year}/{now.year + 1}" if now.month >= 7 else f"{now.year - 1}/{now.year}"
+    out = {"available": False, "player_id": pid}
+    if not seasons or seasons[0].get("seasonName") != cur:
+        return out                                       # nothing played this season
+    for t in seasons[0].get("tournaments") or []:
+        tid, entry = t.get("tournamentId"), t.get("entryId")
+        scope = "league" if tid in _TOP5_IDS else "ucl" if tid == _UCL_ID else None
+        if not scope or scope in out or not entry:
+            continue
+        if entry == "0-0":
+            vals = _detail_values((d or {}).get("firstSeasonStats"))
+        else:
+            try:
+                vals = _detail_values(_auth.get(
+                    f"/api/data/playerStats?playerId={pid}&seasonId={entry}&isFirstSeason=false"))
+            except Exception:                            # noqa: BLE001
+                vals = {}
+        if vals:
+            out[scope] = vals
+            out["available"] = True
+    _PDETAIL_CACHE[pid] = (time.time() + 6 * 3600, out)
+    return out
+
+
 # --- UCL top speed (real UEFA tracking) → pace for the Tactics Lab -----------
 # The Champions League exposes physical stats FotMob doesn't for domestic leagues.
 # We pull the full "Top speed" leaderboard (max sprint km/h per player, keyed by FotMob

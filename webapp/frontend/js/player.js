@@ -352,8 +352,39 @@ async function load(name, careerStat = 'xa', season = null) {
   // whether it's needed changes with the selected season.
   if (p.tiles_live) {
     const pm = /playerimages\/(\d+)\./.exec(p.photo || '');
+    // The live overlay has no duels/tackles/interceptions/passes (FotMob's public
+    // leaderboards don't carry them for everyone) -- fill those blanks per competition
+    // from the player's own FotMob page, then rebuild Combined for just those keys.
+    const detailP = !pm ? Promise.resolve() :
+      api('/api/player_live_detail?pid=' + pm[1]).then((det) => {
+        if (!det || !det.available) return;
+        const KEYS = ['shots', 'duels_won', 'duels_won_pct', 'tackles', 'interceptions',
+                      'passes_completed', 'pass_accuracy_pct'];
+        for (const sc of ['league', 'ucl']) {
+          const sv = statScopes[sc], dv = det[sc];
+          if (!sv || !dv) continue;
+          for (const k of KEYS) if (sv[k] == null && dv[k] != null) sv[k] = dv[k];
+        }
+        const lg = statScopes.league, uc = statScopes.ucl, cb = statScopes.combined;
+        if (cb) {
+          for (const k of KEYS) {
+            if (cb[k] != null) continue;
+            const parts = [lg, uc].filter(Boolean);
+            if (parts.some(s => s[k] == null)) continue;   // never half-combine
+            if (k.endsWith('_pct')) {
+              const m = parts.reduce((a, s) => a + (s.minutes || 0), 0);
+              cb[k] = m ? Math.round(parts.reduce((a, s) => a + s[k] * (s.minutes || 0), 0) / m) : null;
+            } else {
+              cb[k] = parts.reduce((a, s) => a + s[k], 0);
+            }
+          }
+        }
+        renderTiles('totalTiles', TOTAL_DEFS, scopeTotals);
+        renderTiles('tiles', PER90_DEFS, scopePer90);
+      }).catch(() => {});
     if (pm) {
-      api('/api/player_percentiles?pid=' + pm[1]).then((pp) => {
+      // after detailP: a percentile only attaches to a tile that has a real number
+      detailP.then(() => api('/api/player_percentiles?pid=' + pm[1])).then((pp) => {
         if (!pp || !pp.available || !pp.items) return;
         for (const scope of ['league', 'ucl', 'combined']) {
           const sv = statScopes[scope];
