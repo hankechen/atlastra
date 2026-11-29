@@ -407,7 +407,6 @@ function renderWorldCups(wcs, cc) {
       <div class="wc-stats">
         ${cell(w.apps, 'Apps')}${cell(w.minutes != null ? w.minutes + "'" : null, 'Minutes')}
         ${cell(w.goals, 'Goals')}${cell(w.assists, 'Assists')}
-        ${cell(w.sofa_rating != null ? w.sofa_rating.toFixed(2) : null, 'Avg Rating')}
       </div>
       <div class="wc-atlas" style="--wc-c:${pctColor(w.atlas_rating || 0)}">
         <b>${w.atlas_rating == null ? '—' : w.atlas_rating}</b><span>${w.atlas_class || ''}</span></div>
