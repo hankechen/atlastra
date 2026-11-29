@@ -12,7 +12,7 @@
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
 <meta name="apple-mobile-web-app-title" content="Atlastra">
 <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="/css/styles.css?v=102">
+<link rel="stylesheet" href="/css/styles.css?v=103">
 <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.min.js"></script>
 </head>
 <body>
@@ -90,6 +90,17 @@
 
     <!-- pinned-analysis banner: shown only when viewing a past season -->
     <div id="pinnedBanner" class="pinned-banner" hidden></div>
+
+    <!-- All-time stats per competition (FotMob career history) -->
+    <div class="grid" style="grid-template-columns:1fr; margin-top:18px">
+      <section class="card" id="careerCompCard" style="display:none">
+        <div class="card-h"><h3>📚 All-Time by Competition</h3></div>
+        <div class="cc-wrap"><table class="cc-tbl">
+          <thead><tr><th>Competition</th><th>Apps</th><th>Goals</th><th>Assists</th><th>G+A</th><th>Avg Rating</th></tr></thead>
+          <tbody id="careerComps"></tbody></table></div>
+        <div class="muted" style="font-size:11.5px;margin-top:10px">Top-5 leagues, Champions League and major international tournaments, every season. Tap a competition for its season-by-season breakdown. Ratings are FotMob match ratings, averaged over the seasons that have them.</div>
+      </section>
+    </div>
 
     <!-- World Cup record — shown only when the player has WC appearances -->
     <div class="grid" style="grid-template-columns:1fr; margin-top:18px">
@@ -192,6 +203,6 @@
 </div>
 <script src="/js/api.js?v=36"></script>
 <script src="/js/comments.js?v=1"></script>
-<script src="/js/player.js?v=47"></script>
+<script src="/js/player.js?v=48"></script>
 </body>
 </html>

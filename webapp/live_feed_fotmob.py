@@ -1845,6 +1845,92 @@ def player_live_detail(pid: int) -> dict:
     return out
 
 
+# --- All-time stats by competition (profile "Career by Competition" card) ---------
+# playerData.careerHistory already carries every season the player has played, split
+# per competition (apps / goals / assists / FotMob rating), for club AND national team
+# -- one call covers a whole career. Only the competitions the site covers are kept,
+# in this display order; Nations League's four division ids fold into one row.
+_CAREER_COMPS = [
+    ("EPL", "Premier League", {47}), ("LAL", "La Liga", {87}), ("SEA", "Serie A", {55}),
+    ("BUN", "Bundesliga", {54}), ("LI1", "Ligue 1", {53}), ("UCL", "Champions League", {42}),
+    ("WC", "World Cup", {77}), ("EURO", "Euros", {50}), ("COPA", "Copa América", {44}),
+    ("UNL", "Nations League", {9806, 9807, 9808, 9809}),
+]
+_CAREER_BY_ID = {i: (k, n) for k, n, ids in _CAREER_COMPS for i in ids}
+_CAREER_CACHE: dict[int, tuple] = {}
+
+
+def _num(v) -> int:
+    try:
+        return int(str(v).replace(",", ""))
+    except (TypeError, ValueError):
+        return 0
+
+
+def player_career_comps(pid: int) -> dict:
+    """{available, competitions:[{key, name, apps, goals, assists, rating, rated_apps,
+    seasons:[{season, team, apps, goals, assists, rating}]}], total:{...}}. rating is the
+    appearance-weighted mean over seasons that HAVE a FotMob rating (older seasons often
+    don't), with rated_apps saying how many apps it covers. Cached 12h."""
+    try:
+        pid = int(pid)
+    except (TypeError, ValueError):
+        return {"available": False}
+    hit = _CAREER_CACHE.get(pid)
+    if hit and hit[0] > time.time():
+        return hit[1]
+    try:
+        d = _auth.get(f"/api/data/playerData?id={pid}")
+    except Exception:                                    # noqa: BLE001
+        return {"available": False}
+    items = (((d or {}).get("careerHistory") or {}).get("careerItems") or {})
+    comps: dict[str, dict] = {}
+    for section in ("senior", "national team"):
+        for se in (items.get(section) or {}).get("seasonEntries") or []:
+            for t in se.get("tournamentStats") or []:
+                hitc = _CAREER_BY_ID.get(t.get("leagueId"))
+                if not hitc:
+                    continue
+                apps = _num(t.get("appearances"))
+                if not apps:
+                    continue
+                key, name = hitc
+                c = comps.setdefault(key, {"key": key, "name": name, "seasons": []})
+                try:
+                    r = float((t.get("rating") or {}).get("rating"))
+                except (TypeError, ValueError):
+                    r = None
+                season = t.get("seasonName") or se.get("seasonName")
+                prev = next((x for x in c["seasons"] if x["season"] == season), None)
+                if prev and prev["team"] == se.get("team"):   # NL A+B same year, etc.
+                    prev["apps"] += apps
+                    prev["goals"] += _num(t.get("goals"))
+                    prev["assists"] += _num(t.get("assists"))
+                    continue
+                c["seasons"].append({"season": season, "team": se.get("team"), "apps": apps,
+                                     "goals": _num(t.get("goals")),
+                                     "assists": _num(t.get("assists")), "rating": r})
+
+    def roll(seasons):
+        apps = sum(x["apps"] for x in seasons)
+        rated = [x for x in seasons if x["rating"]]
+        ra = sum(x["apps"] for x in rated)
+        return {"apps": apps, "goals": sum(x["goals"] for x in seasons),
+                "assists": sum(x["assists"] for x in seasons),
+                "rating": round(sum(x["rating"] * x["apps"] for x in rated) / ra, 2) if ra else None,
+                "rated_apps": ra}
+
+    out_comps = []
+    for key, _, _ in _CAREER_COMPS:
+        c = comps.get(key)
+        if c:
+            out_comps.append({**c, **roll(c["seasons"])})
+    out = {"available": bool(out_comps), "player_id": pid, "competitions": out_comps,
+           "total": roll([x for c in out_comps for x in c["seasons"]]) if out_comps else None}
+    _CAREER_CACHE[pid] = (time.time() + 12 * 3600, out)
+    return out
+
+
 # --- UCL top speed (real UEFA tracking) → pace for the Tactics Lab -----------
 # The Champions League exposes physical stats FotMob doesn't for domestic leagues.
 # We pull the full "Top speed" leaderboard (max sprint km/h per player, keyed by FotMob

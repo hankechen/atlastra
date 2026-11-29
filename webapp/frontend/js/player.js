@@ -245,6 +245,7 @@ async function load(name, careerStat = 'xa', season = null) {
         document.getElementById('mAvgRating').hidden = false;
       }
     }).catch(() => {});
+    api('/api/player_career_comps?pid=' + pm[1]).then(renderCareerComps).catch(() => {});
     api('/api/player_form?pid=' + pm[1]).then((f) => {
       if (!f || !f.available || !(f.matches || []).length) return;
       const esc = (s) => String(s == null ? '' : s).replace(/&/g, '&amp;').replace(/</g, '&lt;');
@@ -418,6 +419,32 @@ async function load(name, careerStat = 'xa', season = null) {
   drawCareer(p.career, careerStat);
   drawHeatmap(p.heatmap);
   renderWorldCups(p.worldcups, p.country_code);
+}
+
+// All-Time by Competition: one row per competition (click to expand its seasons) + total.
+function renderCareerComps(cc) {
+  const card = document.getElementById('careerCompCard');
+  if (!cc || !cc.available || !(cc.competitions || []).length) { card.style.display = 'none'; return; }
+  const esc = (x) => String(x == null ? '' : x).replace(/&/g, '&amp;').replace(/</g, '&lt;');
+  const rt = (r) => r == null ? '<span class="muted">—</span>'
+    : `<b style="color:${r >= 7.5 ? '#22c55e' : r >= 6.5 ? '#eab308' : '#ef4444'}">${r.toFixed(2)}</b>`;
+  const cells = (x) => `<td>${x.apps}</td><td>${x.goals}</td><td>${x.assists}</td><td>${x.goals + x.assists}</td><td>${rt(x.rating)}</td>`;
+  let html = '';
+  cc.competitions.forEach((c, i) => {
+    html += `<tr class="cc-comp" data-i="${i}"><td><span class="cc-caret">▸</span>${esc(c.name)}</td>${cells(c)}</tr>`;
+    html += c.seasons.map((x) =>
+      `<tr class="cc-season" data-p="${i}" hidden><td>${esc(x.season)} · ${esc(x.team)}</td>${cells(x)}</tr>`).join('');
+  });
+  if (cc.competitions.length > 1 && cc.total) html += `<tr class="cc-total"><td>Total</td>${cells(cc.total)}</tr>`;
+  const tb = document.getElementById('careerComps');
+  tb.innerHTML = html;
+  tb.onclick = (e) => {
+    const row = e.target.closest('tr.cc-comp');
+    if (!row) return;
+    const open = row.classList.toggle('open');
+    tb.querySelectorAll(`tr.cc-season[data-p="${row.dataset.i}"]`).forEach((r) => { r.hidden = !open; });
+  };
+  card.style.display = '';
 }
 
 // World Cup record card: one row per edition the player featured in (newest first).

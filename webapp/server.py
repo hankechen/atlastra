@@ -1468,6 +1468,9 @@ def api(path: str, q: dict) -> dict | list:
     if path == "/api/player_percentiles":     # per-stat percentile ranks (FotMob), keyed by fotmob player id
         return getattr(live_feed, "player_percentiles",
                        lambda _p: {"available": False})(q.get("pid", [""])[0])
+    if path == "/api/player_career_comps":    # all-time apps/G/A/rating per competition (FotMob)
+        return getattr(live_feed, "player_career_comps",
+                       lambda _p: {"available": False})(q.get("pid", [""])[0])
     if path == "/api/player_live_detail":     # live league/UCL duels, tackles... (FotMob), by fotmob player id
         return getattr(live_feed, "player_live_detail",
                        lambda _p: {"available": False})(q.get("pid", [""])[0])
