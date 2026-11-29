@@ -239,14 +239,6 @@ async function load(name, careerStat = 'xa', season = null) {
       if (!bio || !bio.available) return;
       if (bio.height) { document.getElementById('pheight').textContent = bio.height; document.getElementById('mHeight').hidden = false; }
       if (bio.foot) { document.getElementById('pfoot').textContent = bio.foot; document.getElementById('mFoot').hidden = false; }
-      if (bio.avg_rating) {
-        const el = document.getElementById('pavgrating');
-        el.textContent = bio.avg_rating.toFixed(2);
-        el.style.color = bio.avg_rating >= 7.5 ? '#22c55e' : bio.avg_rating >= 6.5 ? '#eab308' : '#ef4444';
-        document.getElementById('mAvgRating').title = `This season, ${bio.avg_rating_scope}` +
-          (bio.avg_rating_apps ? ` · ${bio.avg_rating_apps} match${bio.avg_rating_apps === 1 ? '' : 'es'}` : '') + ' (FotMob ratings)';
-        document.getElementById('mAvgRating').hidden = false;
-      }
     }).catch(() => {});
     api('/api/player_form?pid=' + pm[1]).then((f) => {
       if (!f || !f.available || !(f.matches || []).length) return;
