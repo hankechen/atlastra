@@ -206,9 +206,6 @@ async function load(name, careerStat = 'xa', season = null) {
   document.getElementById('pnat').textContent =
     (p.country_code ? flagEmoji(p.country_code) + ' ' : '') + (p.nationality || '—');
   document.getElementById('pmv').textContent = eurM(p.market_value_eur);
-  const av = document.getElementById('pavg');
-  av.textContent = p.avg_rating == null ? '—' : (+p.avg_rating).toFixed(1);
-  av.style.color = p.avg_rating == null ? '' : ratingColor(p.avg_rating);
   document.getElementById('compareLink').href = '/compare.html?name=' + encodeURIComponent(p.name);
   document.getElementById('scoutLink').href = '/scoutreport.html?name=' + encodeURIComponent(p.name) +
     (curSeason ? '&season=' + curSeason : '');
