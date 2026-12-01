@@ -1003,7 +1003,9 @@ function sideCards(name) {
   const isShown = (el) => !el.hidden && el.style.display !== 'none';
   function checkEmpty(panel) {
     const any = [...panel.querySelectorAll('section.card')].some(isShown);
-    panel.querySelector('.ptab-empty').hidden = any;
+    const note = panel.querySelector('.ptab-empty');
+    if (note.hidden !== any) note.hidden = any;   // only write on change: the observer below watches 'hidden'
+
   }
   function show(tab, push) {
     if (!names.includes(tab)) tab = 'overview';
@@ -1023,7 +1025,8 @@ function sideCards(name) {
   });
   window.addEventListener('popstate', () => show(new URL(location.href).searchParams.get('tab') || 'overview', false));
   // cards reveal themselves as their data arrives -> keep the "nothing here" note honest
-  const mo = new MutationObserver(() => {
+  const mo = new MutationObserver((muts) => {
+    if (muts.every((m) => m.target.classList && m.target.classList.contains('ptab-empty'))) return;
     const cur = panels.find((p) => !p.hidden);
     if (cur) checkEmpty(cur);
   });
