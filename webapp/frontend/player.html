@@ -12,7 +12,7 @@
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
 <meta name="apple-mobile-web-app-title" content="Atlastra">
 <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="/css/styles.css?v=103">
+<link rel="stylesheet" href="/css/styles.css?v=104">
 <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.min.js"></script>
 </head>
 <body>
@@ -75,25 +75,37 @@
       </section>
     </div>
 
-    <!-- stat tiles -->
-    <section class="card" style="margin-top:18px">
-      <div class="card-h"><h3>Per-90 Statistics</h3><div class="scopetog" id="togPer90"></div></div>
-      <div class="tiles" id="tiles"></div></section>
+    <!-- profile sections, one tab each (?tab=...) -->
+    <nav class="ptabs" id="ptabs">
+      <button data-tab="overview">Overview</button><button data-tab="stats">Stats</button><button data-tab="style">Play Style</button><button data-tab="career">Career &amp; Value</button><button data-tab="media">Highlights</button><button data-tab="discuss">Discussion</button>
+    </nav>
 
-    <!-- Recent Form — per-match log (FotMob), shown only when available -->
-    <div class="grid" style="grid-template-columns:1fr; margin-top:18px">
-      <section class="card" id="formCard" style="display:none">
+    <div id="pinnedBanner" class="pinned-banner" hidden></div>
+
+    <div class="ptab" data-tab="overview" hidden>
+      <div class="grid" style="grid-template-columns:1fr">
+        <section class="card" id="formCard" style="display:none">
         <div class="card-h"><h3>Recent Form</h3><span class="see" id="formSummary"></span></div>
         <div id="recentForm"></div>
       </section>
+      </div>
+      <div class="grid" style="grid-template-columns:1fr 1.05fr">
+        <section class="card sw"><div class="card-h"><h3>Strengths &amp; Weaknesses ⓘ</h3></div>
+        <h5 class="ok">STRENGTHS</h5><ul id="strengths"></ul>
+        <h5 class="bad" style="margin-top:12px">WEAKNESSES</h5><ul id="weaknesses"></ul></section>
+        <section class="card"><div class="card-h"><h3>Player Archetype</h3><a class="see" id="archMore">See role →</a></div>
+        <div id="archetype"></div></section>
+      </div>
+      <div class="ptab-empty muted" hidden>Nothing to show here for this player yet.</div>
     </div>
-
-    <!-- pinned-analysis banner: shown only when viewing a past season -->
-    <div id="pinnedBanner" class="pinned-banner" hidden></div>
-
-    <!-- All-time stats per competition (FotMob career history) -->
-    <div class="grid" style="grid-template-columns:1fr; margin-top:18px">
-      <section class="card" id="careerCompCard" style="display:none">
+    <div class="ptab" data-tab="stats" hidden>
+      <div class="grid" style="grid-template-columns:1fr">
+        <section class="card" style="margin-top:18px">
+      <div class="card-h"><h3>Per-90 Statistics</h3><div class="scopetog" id="togPer90"></div></div>
+      <div class="tiles" id="tiles"></div></section>
+      </div>
+      <div class="grid" style="grid-template-columns:1fr">
+        <section class="card" id="careerCompCard" style="display:none">
         <div class="card-h"><h3>📚 All-Time by Competition</h3>
           <div class="scopetog" id="ccTog"><button class="sct active" data-m="all">All matches</button><button class="sct" data-m="ko">Knockouts only</button></div></div>
         <div class="cc-wrap"><table class="cc-tbl">
@@ -101,109 +113,96 @@
           <tbody id="careerComps"></tbody></table></div>
         <div class="muted" id="careerCompsNote" style="font-size:11.5px;margin-top:10px"></div>
       </section>
-    </div>
-
-    <!-- World Cup record — shown only when the player has WC appearances -->
-    <div class="grid" style="grid-template-columns:1fr; margin-top:18px">
-      <section class="card wc-card" id="worldCupCard" style="display:none">
+      </div>
+      <div class="grid" style="grid-template-columns:1fr">
+        <section class="card wc-card" id="worldCupCard" style="display:none">
         <div class="card-h"><h3>🏆 World Cup Record</h3><a class="see" href="/worldcup.html">World Cup hub →</a></div>
         <div id="worldCups" class="wc-list"></div>
         <div class="muted" style="font-size:11.5px;margin-top:10px">Atlas rating is a stats-based 0–99 tournament grade.</div>
       </section>
-    </div>
-
-    <!-- row: radar + career + strengths -->
-    <div class="grid" style="grid-template-columns:1fr 1fr 1fr; margin-top:18px">
-      <section class="card"><div class="card-h"><h3>Percentile Radar ⓘ</h3></div>
-        <canvas id="radar" height="260"></canvas>
-        <div class="muted" id="radarNote" style="font-size:12px;margin-top:6px">Compared to same position in Top-5 leagues · This season</div></section>
-      <section class="card"><div class="card-h"><h3>Career Progression ⓘ</h3>
-        <select id="careerStat"><option value="xa">xA</option><option value="ga_per90">G/A per 90</option>
-          <option value="goals">Goals</option><option value="assists">Assists</option>
-          <option value="chances_created">Chances Created</option><option value="dribbles_completed">Dribbles</option></select></div>
-        <canvas id="career" height="220"></canvas></section>
-      <section class="card sw"><div class="card-h"><h3>Strengths &amp; Weaknesses ⓘ</h3></div>
-        <h5 class="ok">STRENGTHS</h5><ul id="strengths"></ul>
-        <h5 class="bad" style="margin-top:12px">WEAKNESSES</h5><ul id="weaknesses"></ul></section>
-    </div>
-
-    <!-- row: archetype + similar players (use case 10) -->
-    <div class="grid" style="grid-template-columns:1.05fr 1fr; margin-top:18px">
-      <section class="card"><div class="card-h"><h3>Player Archetype</h3><a class="see" id="archMore">See role →</a></div>
-        <div id="archetype"></div></section>
-      <section class="card"><div class="card-h"><h3>Similar Players</h3><span class="muted" id="simNote" style="font-size:12px">By statistical profile · this season</span></div>
-        <div id="similar"></div></section>
-    </div>
-
-    <!-- row: signature actions (use case 9) + SofaScore season heatmap -->
-    <div class="grid" style="grid-template-columns:1fr 1fr; margin-top:18px">
-      <section class="card tech"><div class="card-h"><h3>Signature Actions</h3></div>
-        <div class="muted" style="font-size:12px;margin-bottom:10px">On-ball actions this player does most, ranked vs position peers</div><div id="tech"></div></section>
-      <section class="card"><div class="card-h"><h3>Season Heatmap</h3><span class="muted" id="heatNote" style="font-size:12px"></span></div>
-        <canvas id="heat" width="380" height="246"></canvas></section>
-    </div>
-
-    <!-- Big Game Index (use case 2) — shown only when match-log data exists -->
-    <div class="grid" style="grid-template-columns:1fr; margin-top:18px">
-      <section class="card" id="bigGameCard" style="display:none">
-        <div class="card-h"><h3>Big Game Index ⓘ</h3><a class="see" href="/biggame.html">Leaderboard →</a></div>
-        <div id="bigGame"></div></section>
-    </div>
-
-    <!-- Finishing vs Expected (Goals − xG) — shown only for players who shoot enough -->
-    <div class="grid" style="grid-template-columns:1fr; margin-top:18px">
-      <section class="card" id="finishingCard" style="display:none">
+      </div>
+      <div class="grid" style="grid-template-columns:1fr">
+        <section class="card" id="finishingCard" style="display:none">
         <div class="card-h"><h3>Finishing vs Expected ⓘ</h3><span class="see" id="finVerdict"></span></div>
         <div id="finHead"></div>
         <div class="fin-chart"><canvas id="finChart" height="200"></canvas></div>
         <div class="muted" id="finNote" style="font-size:12px;margin-top:8px"></div>
       </section>
+      </div>
+      <div class="grid" style="grid-template-columns:1fr">
+        <section class="card" id="bigGameCard" style="display:none">
+        <div class="card-h"><h3>Big Game Index ⓘ</h3><a class="see" href="/biggame.html">Leaderboard →</a></div>
+        <div id="bigGame"></div></section>
+      </div>
+      <div class="ptab-empty muted" hidden>Nothing to show here for this player yet.</div>
     </div>
-
-    <!-- Fair Value (ML model) — shown only for players with a modelled market value -->
-    <div class="grid" style="grid-template-columns:1fr; margin-top:18px">
-      <section class="card" id="valueCard" style="display:none">
-        <div class="card-h"><h3>Fair Value Model ⓘ</h3><a class="see" href="/value.html">Value Finder →</a></div>
-        <div id="valueBody"></div>
-      </section>
+    <div class="ptab" data-tab="style" hidden>
+      <div class="grid" style="grid-template-columns:1fr 1fr">
+        <section class="card"><div class="card-h"><h3>Percentile Radar ⓘ</h3></div>
+        <canvas id="radar" height="260"></canvas>
+        <div class="muted" id="radarNote" style="font-size:12px;margin-top:6px">Compared to same position in Top-5 leagues · This season</div></section>
+        <section class="card"><div class="card-h"><h3>Season Heatmap</h3><span class="muted" id="heatNote" style="font-size:12px"></span></div>
+        <canvas id="heat" width="380" height="246"></canvas></section>
+      </div>
+      <div class="grid" style="grid-template-columns:1fr 1fr">
+        <section class="card tech"><div class="card-h"><h3>Signature Actions</h3></div>
+        <div class="muted" style="font-size:12px;margin-bottom:10px">On-ball actions this player does most, ranked vs position peers</div><div id="tech"></div></section>
+        <section class="card"><div class="card-h"><h3>Similar Players</h3><span class="muted" id="simNote" style="font-size:12px">By statistical profile · this season</span></div>
+        <div id="similar"></div></section>
+      </div>
+      <div class="ptab-empty muted" hidden>Nothing to show here for this player yet.</div>
     </div>
-
-    <!-- Availability — derived from the match log; shown when we have a window -->
-    <div class="grid" style="grid-template-columns:1fr; margin-top:18px">
-      <section class="card" id="availCard" style="display:none">
-        <div class="card-h"><h3>Availability ⓘ</h3><span class="see" id="availVerdict"></span></div>
-        <div id="availBody"></div>
-      </section>
-    </div>
-
-    <!-- Career Trajectory (ML model) — next-season projection; needs a rated season -->
-    <div class="grid" style="grid-template-columns:1fr; margin-top:18px">
-      <section class="card" id="trajCard" style="display:none">
+    <div class="ptab" data-tab="career" hidden>
+      <div class="grid" style="grid-template-columns:1fr">
+        <section class="card"><div class="card-h"><h3>Career Progression ⓘ</h3>
+        <select id="careerStat"><option value="xa">xA</option><option value="ga_per90">G/A per 90</option>
+          <option value="goals">Goals</option><option value="assists">Assists</option>
+          <option value="chances_created">Chances Created</option><option value="dribbles_completed">Dribbles</option></select></div>
+        <canvas id="career" height="220"></canvas></section>
+      </div>
+      <div class="grid" style="grid-template-columns:1fr">
+        <section class="card" id="trajCard" style="display:none">
         <div class="card-h"><h3>Career Trajectory ⓘ</h3><a class="see" href="/trajectory.html">Risers &amp; Fallers →</a></div>
         <div id="trajBody"></div>
       </section>
+      </div>
+      <div class="grid" style="grid-template-columns:1fr">
+        <section class="card" id="valueCard" style="display:none">
+        <div class="card-h"><h3>Fair Value Model ⓘ</h3><a class="see" href="/value.html">Value Finder →</a></div>
+        <div id="valueBody"></div>
+      </section>
+      </div>
+      <div class="grid" style="grid-template-columns:1fr">
+        <section class="card" id="availCard" style="display:none">
+        <div class="card-h"><h3>Availability ⓘ</h3><span class="see" id="availVerdict"></span></div>
+        <div id="availBody"></div>
+      </section>
+      </div>
+      <div class="ptab-empty muted" hidden>Nothing to show here for this player yet.</div>
     </div>
-
-    <!-- highlights video + AI signature-skills (Gemini reads the reel) — shown when found -->
-    <div class="grid" style="grid-template-columns:1fr 1fr; margin-top:18px">
-      <section class="card" id="hlVidCard" style="display:none">
+    <div class="ptab" data-tab="media" hidden>
+      <div class="grid" style="grid-template-columns:1fr 1fr">
+        <section class="card" id="hlVidCard" style="display:none">
         <div class="card-h"><h3>🎬 Highlights &amp; Skills</h3><span class="see" id="hlVidSrc"></span></div>
         <a id="hlVid" class="pv-vid" href="#" target="_blank" rel="noopener"></a>
       </section>
-      <section class="card" id="sigSkillCard" style="display:none">
+        <section class="card" id="sigSkillCard" style="display:none">
         <div class="card-h"><h3>✨ Signature Skills</h3><span class="see" id="sigSkillSrc"></span></div>
         <div id="sigSkills" class="sig-skills"></div>
       </section>
+      </div>
+      <div class="ptab-empty muted" hidden>Nothing to show here for this player yet.</div>
     </div>
-
-    <!-- fan comments -->
-    <div class="grid" style="grid-template-columns:1fr; margin-top:18px">
-      <section class="card" id="comments"></section>
+    <div class="ptab" data-tab="discuss" hidden>
+      <div class="grid" style="grid-template-columns:1fr">
+        <section class="card" id="comments"></section>
+      </div>
+      <div class="ptab-empty muted" hidden>Nothing to show here for this player yet.</div>
     </div>
   </main>
 </div>
 <script src="/js/api.js?v=36"></script>
 <script src="/js/comments.js?v=1"></script>
-<script src="/js/player.js?v=49"></script>
+<script src="/js/player.js?v=50"></script>
 </body>
 </html>

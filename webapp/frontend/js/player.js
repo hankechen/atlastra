@@ -992,3 +992,44 @@ function sideCards(name) {
     document.getElementById('sigSkillSrc').textContent = 'AI · tap a move';
   }).catch(() => { sigCard.style.display = 'none'; });
 }
+
+// ---- Profile tabs: one section of the profile at a time, each linkable (?tab=stats).
+// Everything still loads once for the page; tabs only show/hide finished cards.
+(function profileTabs() {
+  const nav = document.getElementById('ptabs');
+  if (!nav) return;
+  const panels = [...document.querySelectorAll('.ptab')];
+  const names = panels.map((p) => p.dataset.tab);
+  const isShown = (el) => !el.hidden && el.style.display !== 'none';
+  function checkEmpty(panel) {
+    const any = [...panel.querySelectorAll('section.card')].some(isShown);
+    panel.querySelector('.ptab-empty').hidden = any;
+  }
+  function show(tab, push) {
+    if (!names.includes(tab)) tab = 'overview';
+    panels.forEach((p) => { p.hidden = p.dataset.tab !== tab; });
+    nav.querySelectorAll('button').forEach((b) => b.classList.toggle('active', b.dataset.tab === tab));
+    document.body.dataset.ptab = tab;
+    const u = new URL(location.href);
+    if (tab === 'overview') u.searchParams.delete('tab'); else u.searchParams.set('tab', tab);
+    if (push) history.pushState({ ptab: tab }, '', u); else history.replaceState({ ...(history.state || {}), ptab: tab }, '', u);
+    checkEmpty(panels.find((p) => p.dataset.tab === tab));
+    // charts drawn while their tab was hidden have zero size until a resize
+    requestAnimationFrame(() => window.dispatchEvent(new Event('resize')));
+  }
+  nav.addEventListener('click', (e) => {
+    const b = e.target.closest('button[data-tab]');
+    if (b && !b.classList.contains('active')) show(b.dataset.tab, true);
+  });
+  window.addEventListener('popstate', () => show(new URL(location.href).searchParams.get('tab') || 'overview', false));
+  // cards reveal themselves as their data arrives -> keep the "nothing here" note honest
+  const mo = new MutationObserver(() => {
+    const cur = panels.find((p) => !p.hidden);
+    if (cur) checkEmpty(cur);
+  });
+  panels.forEach((p) => mo.observe(p, { attributes: true, subtree: true, attributeFilter: ['style', 'hidden'] }));
+  // a #fragment pointing into a tab (e.g. #comments) opens that tab
+  const target = location.hash && document.getElementById(location.hash.slice(1));
+  const fromHash = target && target.closest('.ptab');
+  show(fromHash ? fromHash.dataset.tab : (new URL(location.href).searchParams.get('tab') || 'overview'), false);
+})();
