@@ -421,21 +421,53 @@ async function load(name, careerStat = 'xa', season = null) {
   renderWorldCups(p.worldcups, p.country_code);
 }
 
-// All-Time by Competition: one row per competition (click to expand its seasons) + total.
+// All-Time by Competition: one row per competition (click to expand) + total. Toggle
+// between every match (season drill-down) and knockout matches only (stage drill-down,
+// fetched lazily the first time it's opened).
+let _ccAll = null, _ccKo = null, _ccPid = null, _ccMode = 'all';
 function renderCareerComps(cc) {
   const card = document.getElementById('careerCompCard');
   if (!cc || !cc.available || !(cc.competitions || []).length) { card.style.display = 'none'; return; }
+  _ccAll = cc; _ccPid = cc.player_id; _ccMode = 'all'; _ccKo = null;
+  const tog = document.getElementById('ccTog');
+  const koComps = new Set(['UCL', 'WC', 'EURO', 'COPA']);
+  const koBtn = tog.querySelector('[data-m="ko"]');
+  koBtn.disabled = !cc.competitions.some((c) => koComps.has(c.key));
+  tog.querySelectorAll('.sct').forEach((b) => b.classList.toggle('active', b.dataset.m === 'all'));
+  tog.onclick = async (e) => {
+    const b = e.target.closest('.sct');
+    if (!b || b.disabled || b.dataset.m === _ccMode) return;
+    _ccMode = b.dataset.m;
+    tog.querySelectorAll('.sct').forEach((x) => x.classList.toggle('active', x === b));
+    if (_ccMode === 'ko' && !_ccKo) {
+      document.getElementById('careerComps').innerHTML = '<tr><td colspan="7" class="muted">Loading knockout matches…</td></tr>';
+      try { _ccKo = await api('/api/player_ko_stats?pid=' + _ccPid); } catch { _ccKo = { available: false }; }
+      if (_ccMode !== 'ko') return;
+    }
+    drawCareerComps();
+  };
+  drawCareerComps();
+  card.style.display = '';
+}
+function drawCareerComps() {
+  const ko = _ccMode === 'ko';
   const esc = (x) => String(x == null ? '' : x).replace(/&/g, '&amp;').replace(/</g, '&lt;');
   const rt = (r) => r == null ? '<span class="muted">—</span>'
     : `<b style="color:${r >= 7.5 ? '#22c55e' : r >= 6.5 ? '#eab308' : '#ef4444'}">${r.toFixed(2)}</b>`;
-  const cells = (x) => `<td>${x.apps}</td><td>${x.goals}</td><td>${x.assists}</td><td>${x.goals + x.assists}</td><td>${rt(x.rating)}</td>`;
+  const cells = (x) => `<td>${x.apps}</td>${ko ? `<td>${x.minutes}'</td>` : ''}<td>${x.goals}</td><td>${x.assists}</td><td>${x.goals + x.assists}</td><td>${rt(x.rating)}</td>`;
+  document.getElementById('careerCompsHead').innerHTML =
+    `<tr><th>Competition</th><th>Apps</th>${ko ? '<th>Mins</th>' : ''}<th>Goals</th><th>Assists</th><th>G+A</th><th>Avg Rating</th></tr>`;
+  const data = ko ? _ccKo : _ccAll;
+  const comps = (data && data.competitions) || [];
   let html = '';
-  cc.competitions.forEach((c, i) => {
-    html += `<tr class="cc-comp" data-i="${i}"><td><span class="cc-caret">▸</span>${esc(c.name)}</td>${cells(c)}</tr>`;
-    html += c.seasons.map((x) =>
-      `<tr class="cc-season" data-p="${i}" hidden><td>${esc(x.season)} · ${esc(x.team)}</td>${cells(x)}</tr>`).join('');
+  comps.forEach((c, i) => {
+    const sub = ko ? ` <span class="muted" style="font-weight:400;font-size:12px">since ${esc(c.since)}</span>` : '';
+    html += `<tr class="cc-comp" data-i="${i}"><td><span class="cc-caret">▸</span>${esc(c.name)}${sub}</td>${cells(c)}</tr>`;
+    const kids = ko ? c.stages : c.seasons;
+    html += kids.map((x) => `<tr class="cc-season" data-p="${i}" hidden><td>${ko ? esc(x.name) : `${esc(x.season)} · ${esc(x.team)}`}</td>${cells(x)}</tr>`).join('');
   });
-  if (cc.competitions.length > 1 && cc.total) html += `<tr class="cc-total"><td>Total</td>${cells(cc.total)}</tr>`;
+  if (!ko && comps.length > 1 && data.total) html += `<tr class="cc-total"><td>Total</td>${cells(data.total)}</tr>`;
+  if (!comps.length) html = `<tr><td colspan="7" class="muted">${ko ? 'No knockout-stage appearances on record.' : '—'}</td></tr>`;
   const tb = document.getElementById('careerComps');
   tb.innerHTML = html;
   tb.onclick = (e) => {
@@ -444,7 +476,9 @@ function renderCareerComps(cc) {
     const open = row.classList.toggle('open');
     tb.querySelectorAll(`tr.cc-season[data-p="${row.dataset.i}"]`).forEach((r) => { r.hidden = !open; });
   };
-  card.style.display = '';
+  document.getElementById('careerCompsNote').textContent = ko
+    ? 'Knockout rounds only (play-offs through the final), Champions League, World Cup, Euros and Copa América. FotMob\'s match-by-match records only go back so far, so each competition shows the year its coverage starts. Tap a competition for its round-by-round breakdown.'
+    : 'Top-5 leagues, Champions League and major international tournaments, every season. Tap a competition for its season-by-season breakdown. Ratings are FotMob match ratings, averaged over the seasons that have them.';
 }
 
 // World Cup record card: one row per edition the player featured in (newest first).

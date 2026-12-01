@@ -94,11 +94,12 @@
     <!-- All-time stats per competition (FotMob career history) -->
     <div class="grid" style="grid-template-columns:1fr; margin-top:18px">
       <section class="card" id="careerCompCard" style="display:none">
-        <div class="card-h"><h3>📚 All-Time by Competition</h3></div>
+        <div class="card-h"><h3>📚 All-Time by Competition</h3>
+          <div class="scopetog" id="ccTog"><button class="sct active" data-m="all">All matches</button><button class="sct" data-m="ko">Knockouts only</button></div></div>
         <div class="cc-wrap"><table class="cc-tbl">
-          <thead><tr><th>Competition</th><th>Apps</th><th>Goals</th><th>Assists</th><th>G+A</th><th>Avg Rating</th></tr></thead>
+          <thead id="careerCompsHead"></thead>
           <tbody id="careerComps"></tbody></table></div>
-        <div class="muted" style="font-size:11.5px;margin-top:10px">Top-5 leagues, Champions League and major international tournaments, every season. Tap a competition for its season-by-season breakdown. Ratings are FotMob match ratings, averaged over the seasons that have them.</div>
+        <div class="muted" id="careerCompsNote" style="font-size:11.5px;margin-top:10px"></div>
       </section>
     </div>
 
@@ -203,6 +204,6 @@
 </div>
 <script src="/js/api.js?v=36"></script>
 <script src="/js/comments.js?v=1"></script>
-<script src="/js/player.js?v=48"></script>
+<script src="/js/player.js?v=49"></script>
 </body>
 </html>

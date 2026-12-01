@@ -16,6 +16,7 @@ import urllib.request
 from concurrent.futures import ThreadPoolExecutor
 from datetime import date, datetime, timedelta, timezone
 
+import tls_requests
 from pipeline.fotmob_auth import FotmobAuth
 from pipeline.load_live_fotmob import NAT_ISO, COVERED, QUAL
 
@@ -1928,6 +1929,84 @@ def player_career_comps(pid: int) -> dict:
     out = {"available": bool(out_comps), "player_id": pid, "competitions": out_comps,
            "total": roll([x for c in out_comps for x in c["seasons"]]) if out_comps else None}
     _CAREER_CACHE[pid] = (time.time() + 12 * 3600, out)
+    return out
+
+
+# --- Knockout-stage stats per competition ----------------------------------------
+# FotMob's per-player match log (pub.fotmob.com, signed like /api/data) can be filtered
+# to one competition and tags every knockout match with its stage ('1/16', '1/8',
+# '1/4', '1/2', 'bronze', 'final'; group/league-phase games have stage=null). The log
+# only reaches back so far (UCL ~2016/17, World Cup ~2010), so each competition
+# reports the earliest match it covers. Cached 12h.
+_KO_COMPS = [("UCL", "Champions League", 42), ("WC", "World Cup", 77),
+             ("EURO", "Euros", 50), ("COPA", "Copa América", 44)]
+_KO_STAGE_ORDER = ["final", "bronze", "1/2", "1/4", "1/8", "1/16"]
+_KO_STAGE_NAME = {"final": "Final", "bronze": "Third-place play-off", "1/2": "Semi-finals",
+                  "1/4": "Quarter-finals", "1/8": "Round of 16", "1/16": "Round of 32"}
+_KO_CACHE: dict[int, tuple] = {}
+
+
+def _match_log(pid: int, league_id: int, max_pages: int = 12) -> list:
+    url = f"https://pub.fotmob.com/prod/db/api/player/{pid}/matches?leagueId={league_id}&teamId="
+    out = []
+    for _ in range(max_pages):
+        u = urllib.parse.urlparse(url)
+        path = u.path + ("?" + u.query if u.query else "")
+        r = tls_requests.get(url, headers=_auth.headers(path), timeout=25)
+        if r.status_code != 200:
+            break
+        d = r.json() or {}
+        out += d.get("matches") or []
+        url = d.get("previous")
+        if not url:
+            break
+    return out
+
+
+def player_ko_stats(pid: int) -> dict:
+    """{available, competitions:[{key, name, apps, minutes, goals, assists, rating,
+    since, stages:[{stage, name, apps, minutes, goals, assists, rating}]}]} -- knockout
+    matches only, for UCL / World Cup / Euros / Copa."""
+    try:
+        pid = int(pid)
+    except (TypeError, ValueError):
+        return {"available": False}
+    hit = _KO_CACHE.get(pid)
+    if hit and hit[0] > time.time():
+        return hit[1]
+    have = {c["key"] for c in (player_career_comps(pid).get("competitions") or [])}
+
+    def roll(ms):
+        rated = [m for m in ms if (m.get("rating") or 0) > 0]
+        return {"apps": len(ms), "minutes": sum(m.get("minutesPlayed") or 0 for m in ms),
+                "goals": sum(m.get("goals") or 0 for m in ms),
+                "assists": sum(m.get("assists") or 0 for m in ms),
+                "rating": round(sum(m["rating"] for m in rated) / len(rated), 2) if rated else None}
+
+    comps, ok = [], True
+    for key, name, lid in _KO_COMPS:
+        if key not in have:                       # never played it -> skip the request
+            continue
+        try:
+            log = _match_log(pid, lid)
+        except Exception:                         # noqa: BLE001
+            ok = False
+            continue
+        played = [m for m in log if (m.get("minutesPlayed") or 0) > 0]
+        ko = [m for m in played if m.get("stage")]
+        if not ko:
+            continue
+        since = min((m.get("matchDate") or "")[:4] for m in played)
+        stages = []
+        for st in _KO_STAGE_ORDER + sorted({m["stage"] for m in ko} - set(_KO_STAGE_ORDER)):
+            sm = [m for m in ko if m["stage"] == st]
+            if sm:
+                label = "Knockout play-off" if (st == "1/16" and key == "UCL") else _KO_STAGE_NAME.get(st, st)
+                stages.append({"stage": st, "name": label, **roll(sm)})
+        comps.append({"key": key, "name": name, "since": since, "stages": stages, **roll(ko)})
+    out = {"available": bool(comps), "player_id": pid, "competitions": comps}
+    if ok:
+        _KO_CACHE[pid] = (time.time() + 12 * 3600, out)
     return out
 
 
