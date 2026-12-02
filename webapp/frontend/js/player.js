@@ -427,11 +427,13 @@ async function load(name, careerStat = 'xa', season = null) {
 let _ccAll = null, _ccKo = null, _ccPid = null, _ccMode = 'all', _ccSince = 0;
 // Season start year: '2020/2021' -> 2020, '2026' -> 2026, '2024/2026' (Nations League) -> 2024.
 const ccSeasonYear = (s) => parseInt(String(s), 10) || 0;
-// A knockout match's season: club comps run Jul-Jun (a March 2021 UCL tie is 2020/21);
-// international tournaments are a single summer, so just the calendar year.
+// A knockout match's season: a March 2021 UCL tie is 2020/21. The cut is September, not
+// July: the UCL proper never starts before mid-September, while the COVID-delayed 2019/20
+// knockouts were played in August 2020 and still belong to 2019/20. International
+// tournaments are a single summer, so just the calendar year.
 const ccMatchYear = (m, key) => {
   const y = parseInt(m.date, 10), mo = parseInt(m.date.slice(5, 7), 10);
-  return key === 'UCL' && mo < 7 ? y - 1 : y;
+  return key === 'UCL' && mo < 9 ? y - 1 : y;
 };
 function ccRoll(items, weighted) {
   const apps = items.reduce((a, x) => a + (weighted ? x.apps : 1), 0);
