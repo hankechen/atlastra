@@ -424,11 +424,35 @@ async function load(name, careerStat = 'xa', season = null) {
 // All-Time by Competition: one row per competition (click to expand) + total. Toggle
 // between every match (season drill-down) and knockout matches only (stage drill-down,
 // fetched lazily the first time it's opened).
-let _ccAll = null, _ccKo = null, _ccPid = null, _ccMode = 'all';
+let _ccAll = null, _ccKo = null, _ccPid = null, _ccMode = 'all', _ccSince = 0;
+// Season start year: '2020/2021' -> 2020, '2026' -> 2026, '2024/2026' (Nations League) -> 2024.
+const ccSeasonYear = (s) => parseInt(String(s), 10) || 0;
+// A knockout match's season: club comps run Jul-Jun (a March 2021 UCL tie is 2020/21);
+// international tournaments are a single summer, so just the calendar year.
+const ccMatchYear = (m, key) => {
+  const y = parseInt(m.date, 10), mo = parseInt(m.date.slice(5, 7), 10);
+  return key === 'UCL' && mo < 7 ? y - 1 : y;
+};
+function ccRoll(items, weighted) {
+  const apps = items.reduce((a, x) => a + (weighted ? x.apps : 1), 0);
+  const rated = items.filter((x) => x.rating);
+  const ra = rated.reduce((a, x) => a + (weighted ? x.apps : 1), 0);
+  return { apps, minutes: items.reduce((a, x) => a + (x.minutes || 0), 0),
+    goals: items.reduce((a, x) => a + x.goals, 0), assists: items.reduce((a, x) => a + x.assists, 0),
+    rating: ra ? Math.round(rated.reduce((a, x) => a + x.rating * (weighted ? x.apps : 1), 0) / ra * 100) / 100 : null };
+}
+const CC_STAGE_ORDER = ['final', 'bronze', '1/2', '1/4', '1/8', '1/16'];
 function renderCareerComps(cc) {
   const card = document.getElementById('careerCompCard');
   if (!cc || !cc.available || !(cc.competitions || []).length) { card.style.display = 'none'; return; }
-  _ccAll = cc; _ccPid = cc.player_id; _ccMode = 'all'; _ccKo = null;
+  _ccAll = cc; _ccPid = cc.player_id; _ccMode = 'all'; _ccKo = null; _ccSince = 0;
+  const years = cc.competitions.flatMap((c) => c.seasons.map((x) => ccSeasonYear(x.season))).filter(Boolean);
+  const sel = document.getElementById('ccSince');
+  const lo = Math.min(...years), hi = Math.max(...years);
+  let opts = '<option value="0">All time</option>';
+  for (let y = hi; y >= lo; y--) opts += `<option value="${y}">Since ${y}</option>`;
+  sel.innerHTML = opts;
+  sel.onchange = () => { _ccSince = +sel.value; drawCareerComps(); };
   const tog = document.getElementById('ccTog');
   const koComps = new Set(['UCL', 'WC', 'EURO', 'COPA']);
   const koBtn = tog.querySelector('[data-m="ko"]');
@@ -457,17 +481,39 @@ function drawCareerComps() {
   const cells = (x) => `<td>${x.apps}</td>${ko ? `<td>${x.minutes}'</td>` : ''}<td>${x.goals}</td><td>${x.assists}</td><td>${x.goals + x.assists}</td><td>${rt(x.rating)}</td>`;
   document.getElementById('careerCompsHead').innerHTML =
     `<tr><th>Competition</th><th>Apps</th>${ko ? '<th>Mins</th>' : ''}<th>Goals</th><th>Assists</th><th>G+A</th><th>Avg Rating</th></tr>`;
-  const data = ko ? _ccKo : _ccAll;
-  const comps = (data && data.competitions) || [];
+  // Apply the "Since" filter by rebuilding every row from its seasons (all matches) or
+  // its individual matches (knockouts), so totals and ratings match exactly what's shown.
+  const src = ((ko ? _ccKo : _ccAll) || {}).competitions || [];
+  const comps = [];
+  for (const c of src) {
+    if (ko) {
+      const ms = (c.matches || []).filter((m) => ccMatchYear(m, c.key) >= _ccSince);
+      if (!ms.length) continue;
+      const stages = [];
+      const order = CC_STAGE_ORDER.concat([...new Set(ms.map((m) => m.stage))].filter((x) => !CC_STAGE_ORDER.includes(x)));
+      for (const st of order) {
+        const sm = ms.filter((m) => m.stage === st);
+        const nm = (c.stages.find((x) => x.stage === st) || {}).name || st;
+        if (sm.length) stages.push({ name: nm, ...ccRoll(sm, false) });
+      }
+      comps.push({ ...c, stages, ...ccRoll(ms, false) });
+    } else {
+      const ss = c.seasons.filter((x) => ccSeasonYear(x.season) >= _ccSince);
+      if (ss.length) comps.push({ ...c, seasons: ss, ...ccRoll(ss, true) });
+    }
+  }
+  const data = { competitions: comps,
+    total: comps.length ? ccRoll(comps.flatMap((c) => c.seasons || []), true) : null };
   let html = '';
   comps.forEach((c, i) => {
-    const sub = ko ? ` <span class="muted" style="font-weight:400;font-size:12px">since ${esc(c.since)}</span>` : '';
+    // coverage start only matters when it's later than the chosen filter year
+    const sub = ko && +c.since > _ccSince ? ` <span class="muted" style="font-weight:400;font-size:12px" title="FotMob's match records for this competition start here">records from ${esc(c.since)}</span>` : '';
     html += `<tr class="cc-comp" data-i="${i}"><td><span class="cc-caret">▸</span>${esc(c.name)}${sub}</td>${cells(c)}</tr>`;
     const kids = ko ? c.stages : c.seasons;
     html += kids.map((x) => `<tr class="cc-season" data-p="${i}" hidden><td>${ko ? esc(x.name) : `${esc(x.season)} · ${esc(x.team)}`}</td>${cells(x)}</tr>`).join('');
   });
   if (!ko && comps.length > 1 && data.total) html += `<tr class="cc-total"><td>Total</td>${cells(data.total)}</tr>`;
-  if (!comps.length) html = `<tr><td colspan="7" class="muted">${ko ? 'No knockout-stage appearances on record.' : '—'}</td></tr>`;
+  if (!comps.length) html = `<tr><td colspan="7" class="muted">${_ccSince ? `Nothing on record since ${_ccSince}.` : ko ? 'No knockout-stage appearances on record.' : '—'}</td></tr>`;
   const tb = document.getElementById('careerComps');
   tb.innerHTML = html;
   tb.onclick = (e) => {
@@ -479,6 +525,8 @@ function drawCareerComps() {
   document.getElementById('careerCompsNote').textContent = ko
     ? 'Knockout rounds only (play-offs through the final), Champions League, World Cup, Euros and Copa América. FotMob\'s match-by-match records only go back so far, so each competition shows the year its coverage starts. Tap a competition for its round-by-round breakdown.'
     : 'Top-5 leagues, Champions League and major international tournaments, every season. Tap a competition for its season-by-season breakdown. Ratings are FotMob match ratings, averaged over the seasons that have them.';
+  if (_ccSince) document.getElementById('careerCompsNote').textContent +=
+    ` Showing ${_ccSince} onwards: club seasons that start in ${_ccSince} or later (${_ccSince}/${String(_ccSince + 1).slice(2)} on), and tournaments from ${_ccSince}.`;
 }
 
 // World Cup record card: one row per edition the player featured in (newest first).

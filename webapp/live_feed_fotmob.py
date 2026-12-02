@@ -2003,7 +2003,12 @@ def player_ko_stats(pid: int) -> dict:
             if sm:
                 label = "Knockout play-off" if (st == "1/16" and key == "UCL") else _KO_STAGE_NAME.get(st, st)
                 stages.append({"stage": st, "name": label, **roll(sm)})
-        comps.append({"key": key, "name": name, "since": since, "stages": stages, **roll(ko)})
+        matches = [{"date": (m.get("matchDate") or "")[:10], "stage": m["stage"],
+                    "minutes": m.get("minutesPlayed") or 0, "goals": m.get("goals") or 0,
+                    "assists": m.get("assists") or 0,
+                    "rating": m["rating"] if (m.get("rating") or 0) > 0 else None} for m in ko]
+        comps.append({"key": key, "name": name, "since": since, "stages": stages,
+                      "matches": matches, **roll(ko)})
     out = {"available": bool(comps), "player_id": pid, "competitions": comps}
     if ok:
         _KO_CACHE[pid] = (time.time() + 12 * 3600, out)

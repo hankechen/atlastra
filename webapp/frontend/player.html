@@ -12,7 +12,7 @@
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
 <meta name="apple-mobile-web-app-title" content="Atlastra">
 <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="/css/styles.css?v=104">
+<link rel="stylesheet" href="/css/styles.css?v=105">
 <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.min.js"></script>
 </head>
 <body>
@@ -107,7 +107,8 @@
       <div class="grid" style="grid-template-columns:1fr">
         <section class="card" id="careerCompCard" style="display:none">
         <div class="card-h"><h3>📚 All-Time by Competition</h3>
-          <div class="scopetog" id="ccTog"><button class="sct active" data-m="all">All matches</button><button class="sct" data-m="ko">Knockouts only</button></div></div>
+          <div class="cc-ctrls"><select id="ccSince" class="season-sel" title="Only count seasons from this year on"></select>
+          <div class="scopetog" id="ccTog"><button class="sct active" data-m="all">All matches</button><button class="sct" data-m="ko">Knockouts only</button></div></div></div>
         <div class="cc-wrap"><table class="cc-tbl">
           <thead id="careerCompsHead"></thead>
           <tbody id="careerComps"></tbody></table></div>
@@ -203,6 +204,6 @@
 </div>
 <script src="/js/api.js?v=36"></script>
 <script src="/js/comments.js?v=1"></script>
-<script src="/js/player.js?v=51"></script>
+<script src="/js/player.js?v=52"></script>
 </body>
 </html>
