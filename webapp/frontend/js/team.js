@@ -80,6 +80,29 @@ async function load(name) {
       <span class="end"><b>${p.goals}</b> G · ${p.assists} A</span></div>`).join('') || '<div class="muted">—</div>';
 
   renderSquad(d.squad || []);
+  loadNextGames(d.team);
+}
+
+// Next 5 games across every competition, from FotMob (separate call so a slow
+// FotMob answer never holds up the rest of the page).
+async function loadNextGames(team) {
+  const card = document.getElementById('nextCard');
+  let r;
+  try { r = await api('/api/team_upcoming?name=' + encodeURIComponent(team)); } catch (e) { return; }
+  const fx = (r && r.fixtures) || [];
+  if (!fx.length) return;
+  const esc = (s) => String(s == null ? '' : s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/"/g, '&quot;');
+  const day = (ts) => new Date(ts * 1000).toLocaleDateString([], { weekday: 'short', day: 'numeric', month: 'short' });
+  const time = (ts) => new Date(ts * 1000).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+  document.getElementById('nextGames').innerHTML = fx.map(m => `
+    <a class="nx-card" href="/match.html?id=${encodeURIComponent(m.event_id)}">
+      <span class="nx-comp">${esc(m.competition || '')}</span>
+      ${crestHTML(m.opponent_logo, 'nx-crest')}
+      <b class="nx-opp">${m.is_home ? 'vs' : '@'} ${esc(m.opponent)}</b>
+      <span class="nx-when">${m.live ? '<span class="nx-live">LIVE</span>' : m.ts ? day(m.ts) + ' · ' + time(m.ts) : 'TBC'}</span>
+      <span class="nx-ha">${m.is_home ? 'Home' : 'Away'}</span>
+    </a>`).join('');
+  card.hidden = false;
 }
 
 const POS_GROUPS = [['GK', 'Goalkeepers'], ['DEF', 'Defenders'], ['MID', 'Midfielders'], ['FWD', 'Forwards']];

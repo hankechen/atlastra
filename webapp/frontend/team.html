@@ -12,7 +12,7 @@
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
 <meta name="apple-mobile-web-app-title" content="Atlastra">
 <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="/css/styles.css?v=102">
+<link rel="stylesheet" href="/css/styles.css?v=106">
 </head>
 <body>
 <div class="app">
@@ -42,6 +42,11 @@
       <div class="tiles" id="perfTiles"></div>
     </section>
 
+    <!-- next 5 games, all competitions -->
+    <section class="card" id="nextCard" style="margin-top:18px" hidden>
+      <div class="card-h"><h3>Next 5 Games</h3><span class="muted" style="font-size:12px">all competitions · tap for match preview</span></div>
+      <div class="nx-row" id="nextGames"></div></section>
+
     <!-- recent results + top scorers -->
     <div class="grid" style="grid-template-columns:1.4fr 1fr; margin-top:18px">
       <section class="card"><div class="card-h"><h3>Recent Results</h3></div>
@@ -62,6 +67,6 @@
 </div>
 <script src="/js/api.js?v=36"></script>
 <script src="/js/comments.js?v=1"></script>
-<script src="/js/team.js?v=4"></script>
+<script src="/js/team.js?v=5"></script>
 </body>
 </html>

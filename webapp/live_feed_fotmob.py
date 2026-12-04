@@ -820,6 +820,32 @@ def _team_event_row(fx: dict) -> dict:
             "status": "finished" if st.get("finished") else "inprogress" if started else "notstarted"}
 
 
+def team_upcoming(team_id: int, n: int = 5) -> dict:
+    """A club's next `n` games across every competition (league, cups, UCL),
+    soonest first, from the same /api/data/teams overviewFixtures the rest of the
+    team helpers read. `team_id` is FotMob's id. Rides _team's 5-minute cache."""
+    ov = (_team(team_id) or {}).get("overview") or {}
+    rows = []
+    for f in ov.get("overviewFixtures") or []:
+        st = f.get("status") or {}
+        if st.get("finished") or st.get("cancelled"):
+            continue
+        home, away = f.get("home") or {}, f.get("away") or {}
+        is_home = home.get("id") == team_id
+        opp = away if is_home else home
+        rows.append({
+            "event_id": f.get("id"), "is_home": is_home,
+            "opponent": opp.get("name"), "opponent_id": opp.get("id"),
+            "opponent_logo": (f"https://images.fotmob.com/image_resources/logo/teamlogo/{opp['id']}.png"
+                              if opp.get("id") else None),
+            "competition": (f.get("tournament") or {}).get("name"),
+            "ts": _iso_ts(st.get("utcTime")),
+            "live": bool(st.get("started")),
+        })
+    rows.sort(key=lambda r: r["ts"] or 0)
+    return {"available": bool(ov), "fixtures": rows[:n]}
+
+
 _SQUAD_POS = {"keepers": "Goalkeeper", "defenders": "Defender",
               "midfielders": "Midfielder", "attackers": "Forward"}
 

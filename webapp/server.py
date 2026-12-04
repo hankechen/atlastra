@@ -1630,6 +1630,15 @@ def api(path: str, q: dict) -> dict | list:
                                          _season(q))
         if path == "/api/team":
             return d.web_team(q.get("name", ["Arsenal"])[0])
+        if path == "/api/team_upcoming":      # next 5 games, all competitions (FotMob)
+            nm = q.get("name", [""])[0]
+            row = d.con.execute(
+                "SELECT fotmob_team_id FROM team_logos WHERE (team_name = ? OR fotmob_name = ?) "
+                "AND fotmob_team_id IS NOT NULL LIMIT 1", [nm, nm]).fetchone()
+            fn = getattr(live_feed, "team_upcoming", None)
+            if not row or fn is None:
+                return {"available": False, "fixtures": []}
+            return fn(int(row[0]), 5)
         if path == "/api/search":
             return d.web_search(q.get("q", [""])[0])
         if path == "/api/match_search":
