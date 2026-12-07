@@ -2223,8 +2223,9 @@ class Handler(BaseHTTPRequestHandler):
                 self.send_header(k, v)
             self.end_headers()
             return
-        if rel == "player.html":                       # old abbreviated-name links -> full name
-            loc = seo.player_redirect(parse_qs(u.query).get("name", [""])[0])
+        if rel in ("player.html", "team.html"):        # old short/datamb-name links -> canonical
+            _nm = parse_qs(u.query).get("name", [""])[0]
+            loc = seo.player_redirect(_nm) if rel == "player.html" else seo.team_redirect(_nm)
             if loc:
                 self.send_response(301)
                 self.send_header("Location", loc)

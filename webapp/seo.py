@@ -86,13 +86,33 @@ PAGE_META = {
     "squadplan.html": ("Squad Planner — Where a Club Needs Signings",
         "Position-by-position squad gaps for any top-5 club, today and once the "
         "current squad has aged, with suggested targets.", False),
+    "daily.html": ("Daily Football Challenge",
+        "A new football puzzle every day: guess the player from their real stats "
+        "and share your result.", False),
+    "mystery.html": ("Guess the Player",
+        "Guess the mystery footballer from their real season stats, club and "
+        "position clues.", False),
+    "guess.html": ("Guess the Rating",
+        "How well do you know players? Guess their Atlastra 0–99 rating from "
+        "their real stats.", False),
+    "higherlower.html": ("Higher or Lower: Football Stats",
+        "Higher or lower with real player stats from Europe's top leagues. How "
+        "long can your streak go?", False),
+    "draft.html": ("Draft Battle",
+        "Draft a football XI from real rated players and battle another squad.", False),
+    "predict.html": ("Score Predictor",
+        "Predict scores for upcoming top-5 league and Champions League fixtures "
+        "and compare with the model.", False),
+    "styles.html": ("Team Playing Styles",
+        "How every top-5 league club plays: possession, pressing, directness and "
+        "chance creation, side by side.", False),
+    "buildplayer.html": ("Build a Player",
+        "Build your ideal footballer from real players' best attributes and see "
+        "the rating it earns.", False),
 }
 
-# Pages with no standalone search value -> keep them out of the index (private
-# dashboards, ephemeral live pages, and the casual guessing games).
-NOINDEX_PAGES = {"admin.html", "profile.html", "draft.html", "guess.html", "mystery.html",
-                 "higherlower.html", "predict.html", "daily.html", "card.html", "styles.html",
-                 "buildplayer.html"}
+# Private/per-user pages -> never indexed (also blocked in robots.txt).
+NOINDEX_PAGES = {"admin.html", "profile.html", "card.html"}
 
 # ---- warehouse-backed entity index (players + teams), cached ----------------
 # Loaded once and refreshed on a long TTL: the underlying stats only change when
@@ -100,7 +120,7 @@ NOINDEX_PAGES = {"admin.html", "profile.html", "draft.html", "guess.html", "myst
 # lookup on the hot path is then just a dict get.
 _TTL = 6 * 3600
 _lock = threading.Lock()
-_cache = {"ts": 0.0, "players": {}, "teams": set(), "squads": {}, "aliases": {},
+_cache = {"ts": 0.0, "players": {}, "teams": set(), "squads": {}, "aliases": {}, "taliases": {},
           "lastmod": None}
 
 # Must match the server's own DB mode: DuckDB won't open the same file read-only in
@@ -122,7 +142,7 @@ def _refresh(force: bool = False) -> dict:
         if not force and _cache["players"] and now - _cache["ts"] < _TTL:
             return _cache
     # short-lived connection, opened at most once per TTL, in the server's DB mode.
-    players, teams, aliases = {}, set(), {}
+    players, teams, aliases, taliases = {}, set(), {}, {}
     try:
         from analytics.queries import SoccerDB
         with SoccerDB(read_only=_READ_ONLY) as db:
@@ -133,7 +153,21 @@ def _refresh(force: bool = False) -> dict:
                 "SELECT pl.player_name, f.player, f.team, f.main_position, f.rating, "
                 "f.classification FROM v_player_profile_full f "
                 "JOIN players pl USING(player_id) WHERE pl.player_name IS NOT NULL").fetchall()
+            # datamb's club names ("Leeds United", "Olympique Marseille") aren't the
+            # ones the team page resolves ("Leeds", "Marseille"), so 10 sitemap team
+            # URLs were empty pages (Search Console "soft 404"). Map each datamb club
+            # to the warehouse name most of its players' latest seasons sit under.
+            tmap = dict(db.con.execute("""
+                WITH t AS (SELECT ps.player_id, arg_max(tm.team_name, ps.season) tn
+                           FROM player_season_stats ps JOIN teams tm USING(team_id)
+                           GROUP BY 1)
+                SELECT team, arg_max(tn, n) FROM (
+                    SELECT f.team, t.tn, count(*) n FROM v_player_profile_full f
+                    JOIN t USING(player_id) GROUP BY 1, 2) GROUP BY 1""").fetchall())
         for name, short, team, pos, rating, cls in rows:
+            if tmap.get(team) and tmap[team] != team:
+                taliases[team] = tmap[team]
+            team = tmap.get(team) or team
             players[name] = {"team": team, "pos": pos, "rating": rating, "cls": cls}
             if short and short != name:
                 aliases[short] = name
@@ -151,6 +185,7 @@ def _refresh(force: bool = False) -> dict:
             squads.setdefault(p["team"], []).append(nm)
     with _lock:
         _cache.update(ts=now, players=players, teams=teams, squads=squads, aliases=aliases,
+                      taliases=taliases,
                       lastmod=lastmod)
         return _cache
 
@@ -178,6 +213,10 @@ def robots_txt() -> bytes:
         "Allow: /api/search\n"
         "Disallow: /api/player_video\n"
         "Disallow: /admin.html\n"
+        # private/per-user pages: keep Google from fetching them at all, so they
+        # stop showing up as "Excluded by noindex" in Search Console
+        "Disallow: /profile.html\n"
+        "Disallow: /card.html\n"
         "Disallow: /t/\n"                     # share aliases; the page itself is crawlable
         f"\nSitemap: {SITE_URL}/sitemap.xml\n"
     )
@@ -199,7 +238,10 @@ def sitemap_xml() -> bytes:
     urls = [_url("/", lm, "1.0")]
     for page in ("players.html", "teams.html", "search.html", "leaders.html",
                  "rankings.html", "archetypes.html", "compare.html", "scout.html",
-                 "worldcup.html", "ucl.html", "live.html", "bestxi.html"):
+                 "worldcup.html", "ucl.html", "live.html", "bestxi.html",
+                 "trajectory.html", "squadplan.html", "styles.html", "daily.html",
+                 "mystery.html", "guess.html", "higherlower.html", "draft.html",
+                 "predict.html", "buildplayer.html"):
         urls.append(_url("/" + page, lm, "0.8"))
     for name in sorted(c["players"]):
         urls.append(_url(f"/player.html?name={quote(name, safe='')}", lm, "0.6"))
@@ -345,6 +387,8 @@ def inject_head(body: bytes, page: str, query: dict, req_path: str) -> bytes:
         text = text[:k] + block + text[k:]
     if ent and page in ("player.html", "team.html"):
         text = _inject_summary(text, page, query)
+    elif page in ("players.html", "teams.html"):
+        text = _inject_directory(text, page)
     return text.encode("utf-8")
 
 
@@ -429,3 +473,37 @@ def player_redirect(name: str) -> str | None:
     if not full or name in _cache["players"]:
         return None
     return f"/player.html?name={quote(full, safe='')}"
+
+
+def _inject_directory(text: str, page: str) -> str:
+    """Plain-HTML A–Z index on the Players / Teams directory pages, so every
+    profile is one normal link away from a page Google already indexes, instead
+    of reachable only through the sitemap or JS-drawn lists."""
+    try:
+        c = _refresh()
+        if page == "teams.html":
+            items = sorted(c["teams"])
+            body = "All clubs: " + ", ".join(_tlink(t) for t in items) + "."
+        else:
+            items = sorted(c["players"])
+            body = "All players A–Z: " + ", ".join(_plink(n) for n in items) + "."
+    except Exception:                                     # noqa: BLE001
+        return text
+    if not items:
+        return text
+    k = text.lower().rfind("</main>")
+    if k < 0:
+        return text
+    label = "All clubs A–Z" if page == "teams.html" else "All players A–Z"
+    return (text[:k] + f'<details class="seo-about muted"><summary>{label}</summary>'
+            f'<p>{body}</p></details>' + text[k:])
+
+
+def team_redirect(name: str) -> str | None:
+    """Warehouse-name URL for an old datamb-spelled team link ("Leeds United" ->
+    "Leeds"); those were in the sitemap and rendered empty (soft 404)."""
+    c = _refresh()
+    full = c["taliases"].get(name)
+    if not full or name in c["teams"]:
+        return None
+    return f"/team.html?name={quote(full, safe='')}"

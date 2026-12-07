@@ -2868,3 +2868,4 @@ body[data-ptab]:not([data-ptab="overview"]):not([data-ptab="stats"]) .totals{dis
 
 .seo-about{font-size:12px;line-height:1.6;margin:26px 0 6px;padding-top:14px;border-top:1px solid var(--border)}
 .seo-about a{color:inherit;text-decoration:underline;text-decoration-color:var(--border)}
+.seo-about summary{cursor:pointer}
