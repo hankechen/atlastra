@@ -100,7 +100,8 @@ NOINDEX_PAGES = {"admin.html", "profile.html", "draft.html", "guess.html", "myst
 # lookup on the hot path is then just a dict get.
 _TTL = 6 * 3600
 _lock = threading.Lock()
-_cache = {"ts": 0.0, "players": {}, "teams": set(), "squads": {}, "lastmod": None}
+_cache = {"ts": 0.0, "players": {}, "teams": set(), "squads": {}, "aliases": {},
+          "lastmod": None}
 
 # Must match the server's own DB mode: DuckDB won't open the same file read-only in
 # one handle while another holds it read-write, so a mismatch would fail the load
@@ -121,15 +122,21 @@ def _refresh(force: bool = False) -> dict:
         if not force and _cache["players"] and now - _cache["ts"] < _TTL:
             return _cache
     # short-lived connection, opened at most once per TTL, in the server's DB mode.
-    players, teams = {}, set()
+    players, teams, aliases = {}, set(), {}
     try:
         from analytics.queries import SoccerDB
         with SoccerDB(read_only=_READ_ONLY) as db:
+            # Full name from `players`, not datamb's own `player` column: datamb
+            # abbreviates most names ("B. Saka"), which the profile API can't
+            # resolve, so ~1,180 sitemap URLs were empty pages Google wouldn't index.
             rows = db.con.execute(
-                "SELECT player, team, main_position, rating, classification "
-                "FROM v_player_profile_full WHERE player IS NOT NULL").fetchall()
-        for name, team, pos, rating, cls in rows:
+                "SELECT pl.player_name, f.player, f.team, f.main_position, f.rating, "
+                "f.classification FROM v_player_profile_full f "
+                "JOIN players pl USING(player_id) WHERE pl.player_name IS NOT NULL").fetchall()
+        for name, short, team, pos, rating, cls in rows:
             players[name] = {"team": team, "pos": pos, "rating": rating, "cls": cls}
+            if short and short != name:
+                aliases[short] = name
             if team:
                 teams.add(team)
     except Exception:                                     # noqa: BLE001 -- SEO is best-effort
@@ -143,7 +150,8 @@ def _refresh(force: bool = False) -> dict:
         if p["team"]:
             squads.setdefault(p["team"], []).append(nm)
     with _lock:
-        _cache.update(ts=now, players=players, teams=teams, squads=squads, lastmod=lastmod)
+        _cache.update(ts=now, players=players, teams=teams, squads=squads, aliases=aliases,
+                      lastmod=lastmod)
         return _cache
 
 
@@ -412,3 +420,12 @@ def _inject_summary(text: str, page: str, query: dict) -> str:
     if k >= 0:
         text = text[:k] + f'<p class="seo-about muted">{txt}</p>' + text[k:]
     return text
+
+
+def player_redirect(name: str) -> str | None:
+    """Full-name URL for an old abbreviated player link ("B. Saka" -> "Bukayo Saka"),
+    or None. The sitemap listed the short forms for months, so Google still has them."""
+    full = _refresh()["aliases"].get(name)
+    if not full or name in _cache["players"]:
+        return None
+    return f"/player.html?name={quote(full, safe='')}"

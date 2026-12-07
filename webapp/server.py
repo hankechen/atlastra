@@ -2223,6 +2223,14 @@ class Handler(BaseHTTPRequestHandler):
                 self.send_header(k, v)
             self.end_headers()
             return
+        if rel == "player.html":                       # old abbreviated-name links -> full name
+            loc = seo.player_redirect(parse_qs(u.query).get("name", [""])[0])
+            if loc:
+                self.send_response(301)
+                self.send_header("Location", loc)
+                self.send_header("Content-Length", "0")
+                self.end_headers()
+                return
         if f.suffix == ".html":                        # count real page views (not JS/CSS/img)
             admin.record_hit("/" + rel, "page", vid)
             # rewrite the JS-rendered shell's <head> with a real title, description,
