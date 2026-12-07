@@ -2865,3 +2865,6 @@ body[data-ptab]:not([data-ptab="overview"]):not([data-ptab="stats"]) .totals{dis
 .nx-ha{font-size:10.5px;font-weight:700;color:var(--muted)}
 .nx-live{color:#ef4444;font-weight:800}
 @media (max-width:760px){.nx-row{display:flex;overflow-x:auto;scroll-snap-type:x mandatory}.nx-card{flex:0 0 132px;scroll-snap-align:start}}
+
+.seo-about{font-size:12px;line-height:1.6;margin:26px 0 6px;padding-top:14px;border-top:1px solid var(--border)}
+.seo-about a{color:inherit;text-decoration:underline;text-decoration-color:var(--border)}

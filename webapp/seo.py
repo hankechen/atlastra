@@ -100,7 +100,7 @@ NOINDEX_PAGES = {"admin.html", "profile.html", "draft.html", "guess.html", "myst
 # lookup on the hot path is then just a dict get.
 _TTL = 6 * 3600
 _lock = threading.Lock()
-_cache = {"ts": 0.0, "players": {}, "teams": set(), "lastmod": None}
+_cache = {"ts": 0.0, "players": {}, "teams": set(), "squads": {}, "lastmod": None}
 
 # Must match the server's own DB mode: DuckDB won't open the same file read-only in
 # one handle while another holds it read-write, so a mismatch would fail the load
@@ -138,8 +138,12 @@ def _refresh(force: bool = False) -> dict:
         lastmod = time.strftime("%Y-%m-%d", time.gmtime(os.path.getmtime(DB_PATH)))
     except OSError:
         lastmod = None
+    squads: dict = {}
+    for nm, p in sorted(players.items(), key=lambda kv: -(kv[1]["rating"] or 0)):
+        if p["team"]:
+            squads.setdefault(p["team"], []).append(nm)
     with _lock:
-        _cache.update(ts=now, players=players, teams=teams, lastmod=lastmod)
+        _cache.update(ts=now, players=players, teams=teams, squads=squads, lastmod=lastmod)
         return _cache
 
 
@@ -151,6 +155,20 @@ def robots_txt() -> bytes:
         "User-agent: *\n"
         "Allow: /\n"
         "Disallow: /api/\n"
+        # Google renders our JS pages, and the renderer obeys robots.txt for the
+        # fetch() calls too -- with all of /api/ blocked it saw every player/team
+        # page as the same empty shell ("— — —", "Nothing to show here") and left
+        # ~1,400 of them out of the index as thin/duplicate. Let it fetch the
+        # read-only data those pages need; the AI/write endpoints stay blocked.
+        "Allow: /api/player\n"
+        "Allow: /api/team\n"
+        "Allow: /api/availability\n"
+        "Allow: /api/big_game\n"
+        "Allow: /api/finishing\n"
+        "Allow: /api/trajectory\n"
+        "Allow: /api/value_model\n"
+        "Allow: /api/search\n"
+        "Disallow: /api/player_video\n"
         "Disallow: /admin.html\n"
         "Disallow: /t/\n"                     # share aliases; the page itself is crawlable
         f"\nSitemap: {SITE_URL}/sitemap.xml\n"
@@ -317,4 +335,80 @@ def inject_head(body: bytes, page: str, query: dict, req_path: str) -> bytes:
     k = text.lower().find("</head>")
     if k >= 0:
         text = text[:k] + block + text[k:]
+    if ent and page in ("player.html", "team.html"):
+        text = _inject_summary(text, page, query)
     return text.encode("utf-8")
+
+
+# ---- server-rendered summary for entity pages --------------------------------
+# Everything on a player/team page is drawn by JS from /api/ calls, so the raw
+# HTML Google downloads had no player-specific text and no links between pages
+# (it only found player URLs through the sitemap, which it treats as a weak
+# signal). This puts a short real-data paragraph, schema.org JSON-LD and plain
+# <a> links to the club / squad into the HTML itself.
+def _plink(name: str) -> str:
+    return (f'<a href="/player.html?name={quote(name, safe="")}">{html.escape(name)}</a>')
+
+
+def _tlink(team: str) -> str:
+    return (f'<a href="/team.html?name={quote(team, safe="")}">{html.escape(team)}</a>')
+
+
+def _entity_summary(page: str, query: dict) -> tuple[str, dict] | None:
+    name = (query.get("name") or [""])[0]
+    if not name:
+        return None
+    c = _refresh()
+    if page == "player.html":
+        p = c["players"].get(name)
+        if not p:
+            return None
+        bits = [f"{html.escape(name)}"]
+        if p["pos"]:
+            bits.append(f" plays {html.escape(str(p['pos']))}")
+        if p["team"]:
+            bits.append(f" for {_tlink(p['team'])}")
+        txt = "".join(bits) + "."
+        if p["rating"] is not None:
+            txt += f" Atlastra rating: {p['rating']}"
+            txt += f" ({html.escape(str(p['cls']))})." if p["cls"] else "."
+        mates = [m for m in c["squads"].get(p["team"], []) if m != name][:8]
+        if mates:
+            txt += " Teammates: " + ", ".join(_plink(m) for m in mates) + "."
+        ld = {"@context": "https://schema.org", "@type": "Person", "name": name,
+              "url": f"{SITE_URL}/player.html?name={quote(name, safe='')}"}
+        if p["team"]:
+            ld["memberOf"] = {"@type": "SportsTeam", "name": p["team"],
+                              "url": f"{SITE_URL}/team.html?name={quote(p['team'], safe='')}"}
+        return txt, ld
+    if page == "team.html":
+        squad = c["squads"].get(name)
+        if not squad:
+            return None
+        txt = (f"{html.escape(name)} squad on Atlastra: " +
+               ", ".join(_plink(m) for m in squad[:30]) + ".")
+        ld = {"@context": "https://schema.org", "@type": "SportsTeam", "name": name,
+              "sport": "Soccer", "url": f"{SITE_URL}/team.html?name={quote(name, safe='')}",
+              "athlete": [{"@type": "Person", "name": m} for m in squad[:30]]}
+        return txt, ld
+    return None
+
+
+def _inject_summary(text: str, page: str, query: dict) -> str:
+    try:
+        r = _entity_summary(page, query)
+    except Exception:                                     # noqa: BLE001 -- SEO is best-effort
+        r = None
+    if not r:
+        return text
+    import json
+    txt, ld = r
+    ld_tag = ('<script type="application/ld+json">' +
+              json.dumps(ld, ensure_ascii=False).replace("</", "<\\/") + "</script>")
+    k = text.lower().find("</head>")
+    if k >= 0:
+        text = text[:k] + ld_tag + text[k:]
+    k = text.lower().rfind("</main>")
+    if k >= 0:
+        text = text[:k] + f'<p class="seo-about muted">{txt}</p>' + text[k:]
+    return text
