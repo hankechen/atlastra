@@ -262,73 +262,82 @@ def load_team_info() -> None:
         return
 
     con = connect_retry(DB_PATH, read_only=False)
-    con.execute("DROP TABLE IF EXISTS team_meta")
-    con.execute("""CREATE TABLE team_meta
-        (team_id BIGINT, manager VARCHAR, venue VARCHAR, city VARCHAR,
-         capacity BIGINT, opened BIGINT, surface VARCHAR)""")
-    if rows:
-        con.executemany("INSERT INTO team_meta VALUES (?,?,?,?,?,?,?)", rows)
+    # One transaction for the whole rebuild: the old autocommitted DROP/CREATE/INSERT
+    # sequence left team pages reading missing or empty tables for seconds each run.
+    con.execute("BEGIN TRANSACTION")
+    try:
+        con.execute("DROP TABLE IF EXISTS team_meta")
+        con.execute("""CREATE TABLE team_meta
+            (team_id BIGINT, manager VARCHAR, venue VARCHAR, city VARCHAR,
+             capacity BIGINT, opened BIGINT, surface VARCHAR)""")
+        if rows:
+            con.executemany("INSERT INTO team_meta VALUES (?,?,?,?,?,?,?)", rows)
 
-    con.execute("DROP TABLE IF EXISTS team_squad_fotmob")
-    con.execute("""CREATE TABLE team_squad_fotmob
-        (team_id BIGINT, fotmob_player_id BIGINT, player_name VARCHAR,
-         position_group VARCHAR, shirt_number INTEGER, age INTEGER,
-         nationality VARCHAR, goals INTEGER, assists INTEGER,
-         yellow_cards INTEGER, red_cards INTEGER, injured BOOLEAN)""")
-    if squad_rows:
-        con.executemany(
-            "INSERT INTO team_squad_fotmob VALUES (?,?,?,?,?,?,?,?,?,?,?,?)", squad_rows)
+        con.execute("DROP TABLE IF EXISTS team_squad_fotmob")
+        con.execute("""CREATE TABLE team_squad_fotmob
+            (team_id BIGINT, fotmob_player_id BIGINT, player_name VARCHAR,
+             position_group VARCHAR, shirt_number INTEGER, age INTEGER,
+             nationality VARCHAR, goals INTEGER, assists INTEGER,
+             yellow_cards INTEGER, red_cards INTEGER, injured BOOLEAN)""")
+        if squad_rows:
+            con.executemany(
+                "INSERT INTO team_squad_fotmob VALUES (?,?,?,?,?,?,?,?,?,?,?,?)", squad_rows)
 
-    con.execute("DROP TABLE IF EXISTS team_results_fotmob")
-    con.execute("""CREATE TABLE team_results_fotmob
-        (team_id BIGINT, match_ts BIGINT, venue VARCHAR, opponent VARCHAR,
-         gf INTEGER, ga INTEGER, result VARCHAR)""")
-    if result_rows:
-        con.executemany(
-            "INSERT INTO team_results_fotmob VALUES (?,?,?,?,?,?,?)", result_rows)
+        con.execute("DROP TABLE IF EXISTS team_results_fotmob")
+        con.execute("""CREATE TABLE team_results_fotmob
+            (team_id BIGINT, match_ts BIGINT, venue VARCHAR, opponent VARCHAR,
+             gf INTEGER, ga INTEGER, result VARCHAR)""")
+        if result_rows:
+            con.executemany(
+                "INSERT INTO team_results_fotmob VALUES (?,?,?,?,?,?,?)", result_rows)
 
-    # Remaining league fixtures -- the input to the season Monte Carlo simulator
-    # (see memory monte-carlo-season-sim) and to Manager Career Mode's matchday
-    # grouping (webapp/career.py). One row per real fixture (deduped above),
-    # both sides already resolved to our own team_id.
-    con.execute("DROP TABLE IF EXISTS team_fixtures_fotmob")
-    con.execute("""CREATE TABLE team_fixtures_fotmob
-        (fotmob_match_id BIGINT, league_key VARCHAR,
-         home_team_id BIGINT, away_team_id BIGINT, match_ts BIGINT)""")
-    if fixture_rows:
-        con.executemany(
-            "INSERT INTO team_fixtures_fotmob VALUES (?,?,?,?,?)", fixture_rows)
+        # Remaining league fixtures -- the input to the season Monte Carlo simulator
+        # (see memory monte-carlo-season-sim) and to Manager Career Mode's matchday
+        # grouping (webapp/career.py). One row per real fixture (deduped above),
+        # both sides already resolved to our own team_id.
+        con.execute("DROP TABLE IF EXISTS team_fixtures_fotmob")
+        con.execute("""CREATE TABLE team_fixtures_fotmob
+            (fotmob_match_id BIGINT, league_key VARCHAR,
+             home_team_id BIGINT, away_team_id BIGINT, match_ts BIGINT)""")
+        if fixture_rows:
+            con.executemany(
+                "INSERT INTO team_fixtures_fotmob VALUES (?,?,?,?,?)", fixture_rows)
 
-    # Remaining Champions League league-phase fixtures, for the SAME Manager
-    # Career Mode UCL track -- see _extract_ucl_fixtures. Anchored to our own
-    # club only (team_id); the opponent is described by name+FotMob id since
-    # most Champions League clubs have no team_logos/team_id entry at all.
-    con.execute("DROP TABLE IF EXISTS team_ucl_fixtures_fotmob")
-    con.execute("""CREATE TABLE team_ucl_fixtures_fotmob
-        (fotmob_match_id BIGINT, team_id BIGINT, is_home BOOLEAN,
-         opp_name VARCHAR, opp_fotmob_id BIGINT, match_ts BIGINT)""")
-    if ucl_fixture_rows:
-        con.executemany(
-            "INSERT INTO team_ucl_fixtures_fotmob VALUES (?,?,?,?,?,?)", ucl_fixture_rows)
+        # Remaining Champions League league-phase fixtures, for the SAME Manager
+        # Career Mode UCL track -- see _extract_ucl_fixtures. Anchored to our own
+        # club only (team_id); the opponent is described by name+FotMob id since
+        # most Champions League clubs have no team_logos/team_id entry at all.
+        con.execute("DROP TABLE IF EXISTS team_ucl_fixtures_fotmob")
+        con.execute("""CREATE TABLE team_ucl_fixtures_fotmob
+            (fotmob_match_id BIGINT, team_id BIGINT, is_home BOOLEAN,
+             opp_name VARCHAR, opp_fotmob_id BIGINT, match_ts BIGINT)""")
+        if ucl_fixture_rows:
+            con.executemany(
+                "INSERT INTO team_ucl_fixtures_fotmob VALUES (?,?,?,?,?,?)", ucl_fixture_rows)
 
-    # team_squad_fotmob above is a pure snapshot (dropped and rebuilt every run), so it can
-    # never answer "who was out for a match six months ago" -- there's no history to add as
-    # a feature to ml/train_match_outcome.py's historical Elo/form classifier. This table is
-    # the fix, piggybacking on the FotMob calls this function already makes (no extra
-    # scraping): one row per player per DAY, appended rather than replaced, so a real
-    # longitudinal injury record accumulates for free as this refresher keeps running every
-    # 6h. Once there's a season or so of it, a genuinely backtestable injury feature becomes
-    # possible; today's live-only use (excluding injured players from the auto-XI a match
-    # prediction is built from) is in webapp/live_feed_fotmob.py's _squad_units.
-    con.execute("""CREATE TABLE IF NOT EXISTS team_injury_history
-        (snapshot_date DATE, team_id BIGINT, fotmob_player_id BIGINT,
-         player_name VARCHAR, injured BOOLEAN)""")
-    today = date.today()
-    con.execute("DELETE FROM team_injury_history WHERE snapshot_date = ?", [today])
-    if squad_rows:
-        con.executemany(
-            "INSERT INTO team_injury_history VALUES (?,?,?,?,?)",
-            [(today, r[0], r[1], r[2], r[11]) for r in squad_rows])
+        # team_squad_fotmob above is a pure snapshot (dropped and rebuilt every run), so it can
+        # never answer "who was out for a match six months ago" -- there's no history to add as
+        # a feature to ml/train_match_outcome.py's historical Elo/form classifier. This table is
+        # the fix, piggybacking on the FotMob calls this function already makes (no extra
+        # scraping): one row per player per DAY, appended rather than replaced, so a real
+        # longitudinal injury record accumulates for free as this refresher keeps running every
+        # 6h. Once there's a season or so of it, a genuinely backtestable injury feature becomes
+        # possible; today's live-only use (excluding injured players from the auto-XI a match
+        # prediction is built from) is in webapp/live_feed_fotmob.py's _squad_units.
+        con.execute("""CREATE TABLE IF NOT EXISTS team_injury_history
+            (snapshot_date DATE, team_id BIGINT, fotmob_player_id BIGINT,
+             player_name VARCHAR, injured BOOLEAN)""")
+        today = date.today()
+        con.execute("DELETE FROM team_injury_history WHERE snapshot_date = ?", [today])
+        if squad_rows:
+            con.executemany(
+                "INSERT INTO team_injury_history VALUES (?,?,?,?,?)",
+                [(today, r[0], r[1], r[2], r[11]) for r in squad_rows])
+        con.execute("COMMIT")
+    except Exception:
+        con.execute("ROLLBACK")
+        con.close()
+        raise
 
     n_mgr = sum(1 for r in rows if r[1])
     n_ven = sum(1 for r in rows if r[2])

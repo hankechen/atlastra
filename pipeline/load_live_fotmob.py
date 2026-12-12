@@ -21,6 +21,7 @@ if __package__ in (None, ""):
 from config import DB_PATH, LIVE_DAYS_BACK, LIVE_DAYS_AHEAD
 from analytics.queries import connect_retry
 from pipeline.fotmob_auth import FotmobAuth
+import pandas as pd
 from pipeline.load_live import COLS, _setup   # reuse the live_matches schema + setup
 
 # FotMob league primaryId -> (our key, display name, group). Names/groups match the
@@ -156,7 +157,12 @@ def _map(m: dict, key: str, name: str, group: str, is_qual: bool):
 
 def fetch_rows() -> list:
     """All covered matches across the [today-BACK, today+AHEAD] window."""
-    rows, seen = [], set()
+    return _fetch_rows()[0]
+
+
+def _fetch_rows() -> tuple:
+    """(rows, n_failed_days) across the [today-BACK, today+AHEAD] window."""
+    rows, seen, failed = [], set(), 0
     today = date.today()
     for delta in range(-LIVE_DAYS_BACK, LIVE_DAYS_AHEAD + 1):
         d = today + timedelta(days=delta)
@@ -164,6 +170,7 @@ def fetch_rows() -> list:
             data = _auth.get(f"/api/data/matches?date={d:%Y%m%d}")
         except Exception as e:                     # noqa: BLE001
             print(f"  ! {d}: {type(e).__name__} {str(e)[:80]}", flush=True)
+            failed += 1
             continue
         for L in (data.get("leagues") or []):
             pid = L.get("primaryId")
@@ -176,22 +183,43 @@ def fetch_rows() -> list:
                 if row and row[0] not in seen:     # dedupe by event_id across dates
                     seen.add(row[0])
                     rows.append(row)
-    return rows
+    return rows, failed
 
 
 def refresh() -> tuple:
-    """Rebuild live_matches wholesale from FotMob. Returns (n_rows, n_live)."""
-    rows = fetch_rows()
+    """Rebuild live_matches from FotMob. Returns (n_rows, n_live).
+
+    The swap runs in ONE transaction so readers never see a half-built table (the
+    old DELETE-then-INSERT autocommitted the DELETE, so /api/live could read zero
+    rows mid-refresh -- the canary's "live feed has never updated" false alarms).
+    If any day's fetch failed, upsert only and keep existing rows rather than
+    wiping matches we simply couldn't re-read this cycle."""
+    rows, failed = _fetch_rows()
+    if not rows:
+        print(f"fotmob live: no rows fetched ({failed} day(s) failed) -- keeping existing feed",
+              flush=True)
+        return 0, 0
     con = connect_retry(DB_PATH, read_only=False)
     try:
         _setup(con)
-        con.execute("DELETE FROM live_matches")
-        if rows:
+        cols = ",".join(COLS)
+        con.execute("BEGIN TRANSACTION")
+        try:
             # explicit column list -> maps by name (the table's physical order has the
             # penalty columns appended at the end from an old ALTER; COLS differs)
-            con.executemany(
-                f"INSERT INTO live_matches ({','.join(COLS)}) "
-                f"VALUES ({','.join(['?'] * len(COLS))})", rows)
+            con.register("_live_new", pd.DataFrame(rows, columns=COLS))
+            # upsert (DuckDB rejects delete+reinsert of the same key in one txn)
+            assigns = ", ".join(f"{c}=excluded.{c}" for c in COLS if c != "event_id")
+            con.execute(f"INSERT INTO live_matches ({cols}) SELECT {cols} FROM _live_new "
+                        f"ON CONFLICT (event_id) DO UPDATE SET {assigns}")
+            if not failed:   # full, clean fetch -> drop matches that left the window
+                con.execute("DELETE FROM live_matches WHERE event_id NOT IN "
+                            "(SELECT event_id FROM _live_new)")
+            con.execute("COMMIT")
+            con.unregister("_live_new")
+        except Exception:
+            con.execute("ROLLBACK")
+            raise
     finally:
         con.close()
     n_live = sum(1 for r in rows if r[6] == "inprogress")

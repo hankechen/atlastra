@@ -102,6 +102,8 @@ def refresh() -> int:
     standings = [r for r in standings if r[0] in ok]
     marks = ",".join(["?"] * len(ok))
     con = connect_retry(DB_PATH, read_only=False)
+    # one transaction: readers never see the leagues' rows deleted-but-not-reinserted
+    con.execute("BEGIN TRANSACTION")
     try:
         con.execute(f"""CREATE TABLE IF NOT EXISTS team_standings_fotmob (
             league_key VARCHAR, fotmob_team_id BIGINT, played INTEGER, wins INTEGER,
@@ -124,6 +126,10 @@ def refresh() -> int:
             con.executemany(
                 f"INSERT INTO player_stat_leaders_fotmob ({','.join(LEADER_COLS)}) "
                 f"VALUES ({','.join(['?'] * len(LEADER_COLS))})", leaders)
+        con.execute("COMMIT")
+    except Exception:
+        con.execute("ROLLBACK")
+        raise
     finally:
         con.close()
     return len(standings)

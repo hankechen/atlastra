@@ -2246,8 +2246,47 @@ def cache_put(items):
     return 0
 
 
-def venue(eid, warm: bool = False):
-    # the frontend renders m.venue as a plain string ("Stadium · City · Country")
-    st = (((_md(eid) or {}).get("content") or {}).get("matchFacts", {}).get("infoBox") or {}).get("Stadium") or {}
+_VENUES: dict = {}                                   # matchId -> venue string (static per match)
+_VENUE_PENDING: set = set()
+_VENUE_POOL = ThreadPoolExecutor(max_workers=2, thread_name_prefix="venue")
+
+
+def _venue_from(d) -> str | None:
+    st = (((d or {}).get("content") or {}).get("matchFacts", {}).get("infoBox") or {}).get("Stadium") or {}
     parts = [st.get("name"), st.get("city"), st.get("country")]
     return " · ".join(p for p in parts if p) or None
+
+
+def _venue_fetch(eid: int) -> None:
+    try:
+        v = _venue_from(_md(eid))
+        if v:
+            _VENUES[eid] = v
+    finally:
+        _VENUE_PENDING.discard(eid)
+
+
+def venue(eid, warm: bool = False):
+    """Venue string ("Stadium · City · Country") WITHOUT blocking the request.
+
+    /api/live used to call _md() for every listed match, and any expired entry
+    meant a synchronous FotMob call -- 40+ matches made the feed take 2-3s on a
+    cache miss. A match's venue never changes, so it's cached forever once seen;
+    unknown ones are fetched in the background and fill in on the next poll."""
+    eid = int(eid)
+    v = _VENUES.get(eid)
+    if v:
+        return v
+    hit = _CACHE.get(eid)                            # any cached detail, even expired
+    if hit:
+        v = _venue_from(hit[1])
+        if v:
+            _VENUES[eid] = v
+            return v
+    if eid not in _VENUE_PENDING:
+        _VENUE_PENDING.add(eid)
+        _VENUE_POOL.submit(_venue_fetch, eid)
+    if len(_VENUES) > 5000:                          # bound memory on the 1GB box
+        for k in list(_VENUES)[:2500]:
+            _VENUES.pop(k, None)
+    return None

@@ -155,11 +155,19 @@ def refresh() -> int:
         con.execute("UPDATE ucl_player_stats SET data_source = 'sofascore' WHERE data_source IS NULL")
         if rows:
             season_code = rows[0][0]
+            con.execute("BEGIN TRANSACTION")   # atomic swap: no empty-season window for readers
             con.execute("DELETE FROM ucl_player_stats WHERE season = ? AND data_source = 'fotmob'",
                         [season_code])
             con.executemany(
                 f"INSERT INTO ucl_player_stats ({','.join(COLS)}) "
                 f"VALUES ({','.join(['?'] * len(COLS))})", rows)
+            con.execute("COMMIT")
+    except Exception:
+        try:
+            con.execute("ROLLBACK")
+        except Exception:                      # noqa: BLE001 -- no txn open
+            pass
+        raise
     finally:
         con.close()
     return len(rows)
