@@ -91,6 +91,16 @@ def load_datamb(season: str = DATAMB_SEASON) -> None:
         list(DATAMB_NON_TOP5_TEAMS),
     )
 
+    from config import TOP5_CLUB_COUNT
+    for sea, n_top5 in con.execute(
+            "SELECT season, count(DISTINCT trim(team_within_selected_timeframe)) "
+            "FROM player_wyscout WHERE in_top5 GROUP BY season").fetchall():
+        if n_top5 != TOP5_CLUB_COUNT:
+            print(f"  !! WARNING {sea}: {n_top5} clubs flagged Top-5, expected "
+                  f"{TOP5_CLUB_COUNT} -- a promoted Eredivisie/Primeira club is probably "
+                  f"missing from config.DATAMB_NON_TOP5_TEAMS (it would leak into the "
+                  f"rating pool)", flush=True)
+
     con.execute("CREATE INDEX IF NOT EXISTS idx_wyscout_pos ON player_wyscout(datamb_position)")
     con.execute("CREATE INDEX IF NOT EXISTS idx_wyscout_season ON player_wyscout(season)")
 

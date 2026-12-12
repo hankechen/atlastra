@@ -156,10 +156,8 @@ async function load(name, careerStat = 'xa', season = null) {
   // hist_level: what the radar/SWOT/heatmap reflect for the chosen season —
   // 'current' (full datamb), 'reduced' (per-season, Understat+FotMob), 'none'.
   if (p.hist_level === 'current') {
-    // 'current' now also covers the live default season (DATAMB_SEASON) -- its own
-    // pool is still too small for its own analysis, so this is really still showing
-    // pinned_season's numbers. Only treat it as a clean match when the selector is
-    // literally on the pinned season too; otherwise say so, same shape as 'reduced'.
+    // 'current' = the selector is on the season the analysis tables hold
+    // (ANALYSIS_SEASON); the label check is a safety net if they ever diverge.
     if (selLabel === p.pinned_season) {
       banner.hidden = true;
       setText('radarNote', 'Compared to same position in Top-5 leagues · ' + selLabel);
@@ -178,7 +176,12 @@ async function load(name, careerStat = 'xa', season = null) {
     banner.hidden = false;
     setText('ratingNote', 'Common-metric rating · ' + selLabel);
     setText('simNote', 'By statistical profile · ' + p.pinned_season + ' (latest)');
-    if (p.hist_level === 'reduced') {
+    if (p.hist_level === 'archived') {         // last season's full analysis (snapshot)
+      banner.innerHTML = `Showing <b>${selLabel}</b>. Stats, League/UCL ratings, radar, ` +
+        `strengths &amp; weaknesses are for this season. Composite rating, archetype &amp; ` +
+        `signature actions reflect <b>${p.pinned_season}</b> (latest).`;
+      setText('radarNote', 'Compared to same position in Top-5 leagues · ' + selLabel);
+    } else if (p.hist_level === 'reduced') {
       banner.innerHTML = `Showing <b>${selLabel}</b>. Stats, League/UCL ratings, radar, ` +
         `strengths &amp; weaknesses and heatmap are for this season (radar uses a reduced ` +
         `metric set). Composite rating, archetype &amp; signature actions reflect ` +

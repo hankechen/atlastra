@@ -70,4 +70,10 @@ def freeze() -> None:
 
 
 if __name__ == "__main__":
+    # RETIRED 2026-12-12: the site now shows live 2026/27 ratings (config.ANALYSIS_SEASON)
+    # and this step was removed from tools/rating_refresh.py. Running it would silently
+    # put the display back on 2025/26 -- require an explicit flag.
+    if "--force" not in sys.argv:
+        sys.exit("freeze_primary_rating is retired (see config.ANALYSIS_SEASON); "
+                 "pass --force to re-freeze the display on the 2025/26 snapshot.")
     freeze()

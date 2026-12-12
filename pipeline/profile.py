@@ -229,7 +229,23 @@ def build_profiles(season: str = DATAMB_SEASON,
     """).df()
     df = _assign_groups(df)                  # df["position_group"] = datamb group
     tcol = "team_within_selected_timeframe"
-    xwalk = _datamb_to_understat(con, list(zip(df["player"], df[tcol])), season)
+    pairs = list(zip(df["player"], df[tcol]))
+    xwalk = _datamb_to_understat(con, pairs, season)
+    # Season fallback: early in a season player_season_stats only has the players the
+    # FotMob loader has filled so far (Understat has no new-season rows at all), so a
+    # season-only match misses established players (Witsel, Koné, Onyedika...) and
+    # ~1/3 of the rated pool never reached a profile. Retry the leftovers against the
+    # previous two seasons, never reusing a player_id already claimed.
+    for back in (1, 2):
+        left = [pr for pr in pairs if pr not in xwalk]
+        if not left:
+            break
+        prev = f"{int(season[:2]) - back:02d}{int(season[2:]) - back:02d}"
+        taken = set(xwalk.values())
+        extra = {k: v for k, v in _datamb_to_understat(con, left, prev).items()
+                 if v not in taken}
+        print(f"  datamb->understat fallback {prev}: +{len(extra)} of {len(left)} unmatched")
+        xwalk.update(extra)
     df["player_id"] = [xwalk.get((p, t)) for p, t in zip(df["player"], df[tcol])]
     print(f"  datamb->understat: {df['player_id'].notna().sum()}/{len(df)} players linked to player_id")
 
@@ -357,8 +373,13 @@ def build_profiles(season: str = DATAMB_SEASON,
             car.career_goals, car.career_assists,
             pp.strengths, pp.weaknesses, pp.areas_of_improvement
         FROM v_player_profile pp
-        LEFT JOIN player_market_value mv
-               ON mv.player_id = pp.player_id AND mv.season = pp.season
+        -- latest Transfermarkt value per player: market values are loaded per season
+        -- and can lag the rating season (2026/27 ratings vs 2025/26 values), and a
+        -- same-season join would silently blank every value sitewide
+        LEFT JOIN (SELECT player_id, arg_max(market_value_eur, season) AS market_value_eur
+                   FROM player_market_value WHERE market_value_eur IS NOT NULL
+                   GROUP BY player_id) mv
+               ON mv.player_id = pp.player_id
         LEFT JOIN (
             SELECT player_id, COUNT(*) AS seasons, SUM(games) AS career_games,
                    SUM(goals) AS career_goals, SUM(assists) AS career_assists

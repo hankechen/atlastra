@@ -183,8 +183,7 @@ SELECT b.player_id, b.scope, p.player_name,
        SUM(b.dribble_success_pct * b.minutes) / NULLIF(SUM(b.minutes), 0) AS dribble_success_pct,
        SUM(b.duels_won_pct * b.minutes) / NULLIF(SUM(b.minutes), 0) AS duels_won_pct
 FROM base b JOIN players p USING (player_id)
-LEFT JOIN (SELECT DISTINCT player_id, position_group AS fine
-           FROM player_profile_metrics) f USING (player_id)
+LEFT JOIN ({FINE_SRC}) f USING (player_id)
 GROUP BY b.player_id, b.scope, p.player_name, p.position_group, f.fine
 """
 
@@ -313,6 +312,21 @@ LEAGUE_RATING_OVERRIDES = {
 }
 
 
+def _fine_src(con) -> str:
+    """Fine (datamb) position per player: the current analysis season's, falling back
+    to the previous season's frozen snapshot for players not (yet) in the current
+    600-min pool -- otherwise a player who'd barely played this season would lose his
+    fine group and drop to the coarse->fine guess."""
+    cur = "SELECT DISTINCT player_id, position_group AS fine FROM player_profile_metrics"
+    snap = "player_profile_metrics_2526_snapshot"
+    if not con.execute("SELECT count(*) FROM information_schema.tables WHERE table_name=?",
+                       [snap]).fetchone()[0]:
+        return cur
+    return (f"{cur} UNION ALL SELECT DISTINCT player_id, position_group FROM {snap} "
+            f"WHERE player_id NOT IN (SELECT player_id FROM player_profile_metrics "
+            f"WHERE player_id IS NOT NULL)")
+
+
 def _rate_one_season(con, season: str) -> pd.DataFrame:
     """Build the League + UCL common-metric ratings for ONE season. Position:
     the CURRENT season uses player_profile_metrics (official FotMob fine, aligned
@@ -323,7 +337,7 @@ def _rate_one_season(con, season: str) -> pd.DataFrame:
     no fine split (pre-2020/21), it falls back to the carried-back current fine, then
     a coarse->fine guess. Market-value calibration falls back to 1.0 for seasons with
     no market data (see _market_gain_mult)."""
-    df = con.execute(AGG, [season]).df()
+    df = con.execute(AGG.replace("{FINE_SRC}", _fine_src(con)), [season]).df()
     if df.empty:
         return pd.DataFrame()
     # past seasons: override the carried-back current position with that season's

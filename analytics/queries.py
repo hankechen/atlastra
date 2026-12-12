@@ -22,11 +22,11 @@ import numpy as np
 import pandas as pd
 
 try:
-    from config import DB_PATH, FOCUS_SEASON, DATAMB_SEASON, season_label
+    from config import DB_PATH, FOCUS_SEASON, DATAMB_SEASON, ANALYSIS_SEASON, PREV_ANALYSIS_SEASON, season_label
 except ModuleNotFoundError:  # pragma: no cover
     from pathlib import Path
     sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
-    from config import DB_PATH, FOCUS_SEASON, DATAMB_SEASON, season_label
+    from config import DB_PATH, FOCUS_SEASON, DATAMB_SEASON, ANALYSIS_SEASON, PREV_ANALYSIS_SEASON, season_label
 
 try:
     from analytics.archetype_defs import ARCHETYPES
@@ -3984,12 +3984,8 @@ class SoccerDB:
         the datamb-name crosswalk the profile tables carry -- so it works for EVERY
         position (player_profile_metrics keeps only each line's SWOT metrics, so it
         misses progressive passing for e.g. strikers). `season` should be DATAMB_SEASON
-        (where player_wyscout's actual rows live). The crosswalk itself is read from
-        FOCUS_SEASON specifically, NOT `season` -- player_profile_metrics is the frozen
-        snapshot (see tools/freeze_primary_rating.py) and only ever has FOCUS_SEASON
-        rows, so joining it on `season` too would silently match nothing once the two
-        diverged (datamb-season-fix). The name-crosswalk itself doesn't meaningfully
-        change season to season, so reusing FOCUS_SEASON's here is safe."""
+        (where player_wyscout's actual rows live). The crosswalk is read from
+        ANALYSIS_SEASON -- the only season player_profile_metrics holds."""
         g = self.con.execute("SELECT position_group FROM players WHERE player_id=?", [pid]).fetchone()
         if not g or not g[0]:
             return {}
@@ -4002,7 +3998,7 @@ class SoccerDB:
             JOIN xwalk x ON x.player = w.player
             JOIN players pl ON pl.player_id = x.player_id
             WHERE w.season = ?
-        """, [FOCUS_SEASON, season]).df()
+        """, [ANALYSIS_SEASON, season]).df()
         if pid not in set(df["player_id"]):
             return {}
         grp = df.loc[df["player_id"] == pid, "grp"].iloc[0]
@@ -4141,6 +4137,40 @@ class SoccerDB:
             out[k] = int(round((vals <= myv).mean() * 100))
         return out
 
+    _PREV_SNAP = "_2526_snapshot"
+
+    def _has_prev_analysis(self, pid: int) -> bool:
+        try:
+            return bool(self.con.execute(
+                f"SELECT 1 FROM player_radar_metrics{self._PREV_SNAP} WHERE player_id=? LIMIT 1",
+                [pid]).fetchone())
+        except Exception:                                # noqa: BLE001 -- no snapshot table
+            return False
+
+    def _prev_analysis(self, pid: int):
+        """(radar, strengths, weaknesses, areas) from PREV_ANALYSIS_SEASON's frozen
+        snapshot -- same derivation as v_player_profile, over the snapshot tables."""
+        pm = self.con.execute(
+            f"SELECT metric_label, percentile FROM player_radar_metrics{self._PREV_SNAP} "
+            "WHERE player_id = ?", [pid]).df()
+        radar = [{"axis": a, "value": v}
+                 for a, v in self._radar_values(dict(zip(pm.metric_label, pm.percentile)))]
+        row = self.con.execute(f"""
+            WITH s AS (
+              SELECT *, row_number() OVER (ORDER BY percentile DESC, weight DESC) strong_rk,
+                        row_number() OVER (ORDER BY percentile ASC, weight DESC) weak_rk,
+                        row_number() OVER (ORDER BY ("label"='weakness') DESC, weight DESC,
+                                           percentile ASC) impr_rk
+              FROM player_profile_metrics{self._PREV_SNAP} WHERE player_id = ?)
+            SELECT string_agg(CASE WHEN strong_rk<=4 AND "label"='strength' THEN metric_label END,
+                              ', ' ORDER BY strong_rk),
+                   string_agg(CASE WHEN weak_rk<=4 AND "label"='weakness' THEN metric_label END,
+                              ', ' ORDER BY weak_rk),
+                   string_agg(CASE WHEN impr_rk<=4 AND "label"='weakness' THEN metric_label END,
+                              ', ' ORDER BY impr_rk)
+            FROM s""", [pid]).fetchone() or (None, None, None)
+        return radar, _split(row[0]), _split(row[1]), _split(row[2])
+
     def web_player(self, name: str, career_stat: str = "xa",
                    season: str | None = None) -> dict:
         prof = self.player_profile(name)
@@ -4235,15 +4265,11 @@ class SoccerDB:
         # see pipeline/profile_history.py). Older seasons have neither. hist_level
         # tells the UI which (current | reduced | none).
         #
-        # This query is season-AGNOSTIC (player_radar_metrics has no season column --
-        # it's the frozen FOCUS_SEASON snapshot, see tools/freeze_primary_rating.py),
-        # so showing it for DATAMB_SEASON (the new default -- see seasons_avail above)
-        # is correct: 2026/27's own pool is still too small for its own analysis, so
-        # this deliberately keeps showing 2025/26's. The frontend labels it correctly
-        # by comparing the displayed season to `pinned_season` itself, not by assuming
-        # "current" always means "the season shown in the selector".
+        # player_radar_metrics holds ANALYSIS_SEASON only (the primary engine's live
+        # season since the 2026-12-12 cutover); the previous season's full analysis is
+        # read from the *_2526_snapshot tables, older seasons from the reduced hist.
         _AXIS_ORDER = ["Finishing", "Chance Creation", "Dribbling", "Passing", "Defending"]
-        if season in (FOCUS_SEASON, DATAMB_SEASON):
+        if season == ANALYSIS_SEASON:
             pm = self.con.execute(
                 "SELECT metric_label, percentile FROM player_radar_metrics WHERE player_id = ?",
                 [pid]).df()
@@ -4253,6 +4279,11 @@ class SoccerDB:
             weaknesses = _split(prof["weaknesses"])
             areas = _split(prof["areas_of_improvement"])
             hist_level = "current"
+        elif season == PREV_ANALYSIS_SEASON and self._has_prev_analysis(pid):
+            # last season's FULL datamb analysis, kept in the *_2526_snapshot tables
+            # when the display tables cut over to the live season
+            radar, strengths, weaknesses, areas = self._prev_analysis(pid)
+            hist_level = "archived"
         else:
             rh = self.con.execute(
                 "SELECT axis, value FROM player_radar_hist WHERE player_id=? AND season=?",
@@ -4369,9 +4400,9 @@ class SoccerDB:
             # available list, and whether the pinned analysis matches it
             "season": season,
             "seasons": [{"value": s, "label": _fmt_season(s)} for s in seasons_avail],
-            "is_current": season == FOCUS_SEASON,
+            "is_current": season == ANALYSIS_SEASON,
             "is_live_season": season == DATAMB_SEASON,
-            "pinned_season": _fmt_season(FOCUS_SEASON),
+            "pinned_season": _fmt_season(ANALYSIS_SEASON),
             "hist_level": hist_level,   # current | reduced | none (radar/SWOT/heatmap)
             "strengths": strengths,
             "weaknesses": weaknesses,
@@ -4589,7 +4620,7 @@ class SoccerDB:
         df = self.con.execute(
             f"SELECT player_id, metric_label, percentile FROM player_radar_metrics "
             f"WHERE season = ? AND position_group IN ({ph})",
-            [FOCUS_SEASON, *groups]).df()
+            [ANALYSIS_SEASON, *groups]).df()
         if df.empty:
             return {"available": False, "error": "No comparison pool for this position."}
         label2axis = {}

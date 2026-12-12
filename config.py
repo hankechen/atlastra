@@ -112,6 +112,14 @@ DATAMB_POSITIONS = {
 DATAMB_SEASON = "2627"
 DATAMB_SEASONS = [DATAMB_SEASON]
 
+# Season the PRIMARY engine's display tables (player_ratings_v2 / player_profile_metrics /
+# player_radar_metrics / player_tendencies, plus archetypes/similar built from them) hold.
+# Was pinned to 2025/26 by tools/freeze_primary_rating.py while the 2026/27 pool was too
+# small; cut over to the live season 2026-12-12 (1,059 players past the 600-min gate).
+# The prior season's analysis stays readable from the *_2526_snapshot tables.
+ANALYSIS_SEASON = DATAMB_SEASON
+PREV_ANALYSIS_SEASON = "2526"
+
 # datamb covers "TOP7" = our Top-5 PLUS the Eredivisie (NL) and Primeira Liga
 # (PT). The rating engine pools "within position group", and mixing in the two
 # weaker leagues inflates their players' per-90s, so we restrict the pool to the
@@ -124,12 +132,18 @@ DATAMB_NON_TOP5_TEAMS = frozenset({
     "AZ", "Ajax", "Excelsior", "Feyenoord", "Fortuna Sittard", "Go Ahead Eagles",
     "Groningen", "Heerenveen", "Heracles", "NAC Breda", "NEC", "PEC Zwolle",
     "PSV", "Sparta Rotterdam", "Telstar", "Twente", "Utrecht", "Volendam",
+    "ADO Den Haag", "Cambuur", "Willem II",                 # promoted 2026/27
     # Primeira Liga
     "AVS", "Alverca", "Arouca", "Benfica", "Casa Pia AC", "Estoril",
     "Estrela Amadora", "Famalicão", "Gil Vicente", "Moreirense", "Nacional",
     "Porto", "Rio Ave", "Santa Clara", "Sporting Braga", "Sporting CP",
     "Tondela", "Vitória Guimarães",
+    "Académico de Viseu F.C.", "Marítimo",                  # promoted 2026/27
 })
+# Top-5 club count (PL 20 + LaLiga 20 + Serie A 20 + Bundesliga 18 + Ligue 1 18).
+# load_datamb warns when in_top5 doesn't land on this -- a promoted Eredivisie/
+# Primeira club missing from the list above otherwise leaks into the rating pool.
+TOP5_CLUB_COUNT = 96
 
 # ---------------------------------------------------------------------------
 # SofaScore -- UEFA Champions League player stats.
