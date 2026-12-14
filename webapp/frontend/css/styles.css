@@ -2921,3 +2921,19 @@ body[data-ptab]:not([data-ptab="overview"]):not([data-ptab="stats"]) .totals{dis
 .rx-bar.pos{background:var(--accent)}
 .rx-bar.neg{background:#dc2626}
 .rx-foot{margin:8px 0 0;color:var(--muted);line-height:1.5}
+
+/* players directory: recruitment filters */
+.find-bar{display:flex;flex-wrap:wrap;gap:10px 14px;align-items:flex-end;margin:4px 0 10px;padding:12px;border:1px solid var(--border);border-radius:10px;background:var(--card)}
+.find-bar label{display:flex;flex-direction:column;gap:4px;font-size:11px;color:var(--muted);font-weight:600}
+.find-bar select,.find-bar input{background:var(--bg);color:var(--text);border:1px solid var(--border);border-radius:6px;padding:5px 7px;font-size:12px;min-width:0}
+.find-bar select{max-width:170px}
+.fb-range{display:flex;gap:4px}
+.fb-range input{width:58px}
+.fb-reset{background:none;border:1px solid var(--border);color:var(--muted);border-radius:6px;padding:5px 10px;font-size:12px;cursor:pointer;margin-left:auto}
+.fb-reset:hover{color:var(--text)}
+.find-count{font-size:12px;color:var(--muted);margin:0 0 10px}
+.find-count a{color:var(--accent)}
+.pcard .pmeta{font-size:11px;color:var(--muted);text-align:center;margin:4px 0 2px;line-height:1.45}
+.conf-dot{font-weight:600}
+.conf-dot.conf-high{color:#16a34a}.conf-dot.conf-medium{color:#d97706}.conf-dot.conf-low{color:#dc2626}
+.pcard .pmeta{min-height:32px}

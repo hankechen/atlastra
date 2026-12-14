@@ -1680,6 +1680,15 @@ def api(path: str, q: dict) -> dict | list:
             return d.web_worldcup(q.get("season", ["2026"])[0])
         if path == "/api/wc_leaders":
             return d.web_wc_leaders(q.get("season", ["2026"])[0])
+        if path == "/api/players/find":
+            g = lambda k, dflt="": (q.get(k, [dflt])[0] or dflt)
+            num = lambda k: float(g(k, "0") or 0)
+            return d.web_players_find(
+                group=g("group", "all"), pos=g("pos") or None, role=g("role") or None,
+                league=g("league") or None, min_age=int(num("min_age")),
+                max_age=int(num("max_age")), min_minutes=int(num("min_minutes")),
+                max_value_m=num("max_value"), include_unvalued=g("unvalued") == "1",
+                sort=g("sort", "rating"), limit=min(int(num("limit") or 60), 200))
         if path == "/api/players":
             return d.web_players(q.get("group", ["all"])[0],
                                  (q.get("search", [""])[0] or None),

@@ -400,6 +400,20 @@ def _rate_one_season(con, season: str) -> pd.DataFrame:
                 pmap[int(r.player_id)] = pos
         df["datamb_fine"] = [pmap.get(int(p), f)
                              for p, f in zip(df["player_id"], df["datamb_fine"])]
+    # A season with no per-season position history (the live one -- that table is
+    # Understat-derived and Understat has no current-season data) falls back to
+    # FotMob's official position BEFORE the coarse Understat guess. Without it a
+    # player outside the datamb pool fell to Understat's career-latest coarse
+    # bucket: Ndary Adopo (FotMob: central mid) was rated as a CB and his
+    # midfield passing/tackling volume topped that cohort (89).
+    # FotMob's CMID band doesn't split DM/CM -> CM, as COARSE_FALLBACK does for MID.
+    if not con.execute("SELECT count(*) FROM player_position_history WHERE season = ?",
+                       [season]).fetchone()[0]:
+        fm = dict(con.execute("SELECT player_id, fotmob_group FROM player_position "
+                              "WHERE fotmob_group IS NOT NULL").fetchall())
+        df["datamb_fine"] = [f if f in WEIGHTS else
+                             ("CM" if fm.get(int(p)) == "CMID" else fm.get(int(p), f))
+                             for p, f in zip(df["player_id"], df["datamb_fine"])]
     # prefer the fine position; fall back to a coarse->fine guess if missing
     df["position_group"] = [fine if fine in WEIGHTS else COARSE_FALLBACK.get(ug)
                             for fine, ug in zip(df["datamb_fine"], df["understat_group"])]

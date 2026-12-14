@@ -2612,6 +2612,89 @@ class SoccerDB:
                  "photo": self.player_photo(r.fpid), "team_logo": self.team_logo(r.team)}
                 for r in df.itertuples()]
 
+    FIND_SORTS = {"rating": ("rating", False), "value": ("market_value_eur", True),
+                  "age": ("age", True), "minutes": ("minutes", False)}
+    FIND_LEAGUES = {"EPL": "ENG-Premier League", "LIGA": "ESP-La Liga",
+                    "SA": "ITA-Serie A", "BUN": "GER-Bundesliga", "L1": "FRA-Ligue 1"}
+
+    def web_players_find(self, group: str = "all", pos: str | None = None,
+                         role: str | None = None, league: str | None = None,
+                         min_age: int = 0, max_age: int = 0, min_minutes: int = 0,
+                         max_value_m: float = 0, include_unvalued: bool = False,
+                         sort: str = "rating", limit: int = 60,
+                         season: str | None = None) -> dict:
+        """Recruitment filters for the Top-5-leagues directory. The pool is exactly
+        the players with a League rating this season (the profile gauge's number,
+        600+ min), so every result has a comparable rating and confidence.
+        Market value only covers about a third of that pool (Transfermarkt pull);
+        a value ceiling therefore reports how many unvalued players it hid
+        instead of dropping them silently, and include_unvalued keeps them."""
+        season = season or self._rating_season("league")
+        df = self.con.execute("""
+            SELECT r.player_id, pl.player_name AS player, v.team, t.league_key,
+                   r.position_group, f.detailed_position, r.rating, r.classification,
+                   r.minutes, r.rank_in_group, COALESCE(date_sub('year', TRY_CAST(b.date_of_birth AS DATE), current_date), b.fotmob_age) AS age, b.nationality,
+                   mv.mv AS market_value_eur, a.archetype AS role, a.fit AS role_fit,
+                   v.goals, v.assists, pe.fpid
+            FROM player_ratings_combined r
+            JOIN players pl ON pl.player_id = r.player_id
+            LEFT JOIN v_player_season_stats v ON v.player_id = r.player_id AND v.season = r.season
+            LEFT JOIN teams t ON t.team_name = v.team
+            LEFT JOIN v_player_profile_full f ON f.player_id = r.player_id
+            LEFT JOIN player_bio b ON b.player_id = r.player_id
+            LEFT JOIN (SELECT player_id, arg_max(market_value_eur, season) AS mv
+                       FROM player_market_value WHERE market_value_eur IS NOT NULL
+                       GROUP BY player_id) mv ON mv.player_id = r.player_id
+            LEFT JOIN player_archetypes a ON a.player_id = r.player_id
+            LEFT JOIN (SELECT player_id, max(fotmob_player_id) AS fpid FROM player_enrichment
+                       WHERE fotmob_player_id IS NOT NULL GROUP BY player_id) pe
+                   ON pe.player_id = r.player_id
+            WHERE r.scope = 'league' AND r.season = ?""", [season]).df()
+        df = df.drop_duplicates("player_id")
+        pool = len(df)
+        groups = self.PLAYER_GROUPS.get(group) if group and group != "all" else None
+        if groups:
+            df = df[df.position_group.isin(groups)]
+        if pos:
+            df = df[df.position_group == pos]
+        # roles on offer for the current position selection, before the role filter
+        roles = sorted(df.role.dropna().unique().tolist())
+        if role:
+            df = df[df.role == role]
+        if league and league in self.FIND_LEAGUES:
+            df = df[df.league_key == self.FIND_LEAGUES[league]]
+        if min_age:
+            df = df[df.age.notna() & (df.age >= min_age)]
+        if max_age:
+            df = df[df.age.notna() & (df.age <= max_age)]
+        if min_minutes:
+            df = df[df.minutes >= min_minutes]
+        hidden_unvalued = 0
+        if max_value_m:
+            unval = df.market_value_eur.isna()
+            hidden_unvalued = 0 if include_unvalued else int(unval.sum())
+            df = df[(df.market_value_eur <= max_value_m * 1e6) | (unval & include_unvalued)]
+        col, asc = self.FIND_SORTS.get(sort, self.FIND_SORTS["rating"])
+        df = df.sort_values([col, "rating", "minutes"], ascending=[asc, False, False],
+                            na_position="last", kind="mergesort")
+        total = len(df)
+        lk2short = {v: k for k, v in self.FIND_LEAGUES.items()}
+        players = [{
+            "player": r.player, "team": r.team, "league": lk2short.get(r.league_key),
+            "position": r.detailed_position if isinstance(r.detailed_position, str) else r.position_group,
+            "position_group": r.position_group, "role": r.role if isinstance(r.role, str) else None,
+            "rating": _i(r.rating), "classification": r.classification,
+            "confidence": rating_confidence("league", r.minutes),
+            "minutes": _i(r.minutes), "age": _i(r.age),
+            "market_value_eur": None if pd.isna(r.market_value_eur) else float(r.market_value_eur),
+            "goals": _i(r.goals), "assists": _i(r.assists),
+            "photo": self.player_photo(None if pd.isna(r.fpid) else r.fpid),
+            "team_logo": self.team_logo(r.team)} for r in df.head(limit).itertuples()]
+        return {"season": season, "season_label": _fmt_season(season), "pool": pool,
+                "total": total, "hidden_unvalued": hidden_unvalued, "roles": roles,
+                "leagues": [{"key": k, "label": v.split("-", 1)[1]} for k, v in self.FIND_LEAGUES.items()],
+                "players": players}
+
     def _web_players_ucl(self, group, search, limit, season) -> list[dict]:
         """UCL directory: players with a combined-UCL rating, showing that rating
         and their Champions League G/A (from v_stats_ucl)."""
@@ -3299,7 +3382,8 @@ class SoccerDB:
         if squad_rows is None:
             squad = self.con.execute("""
                 SELECT pl.player_name, ps.position_group, ps.matches, ps.minutes,
-                       ps.goals, ps.assists, pe.fpid, bio.fotmob_age
+                       ps.goals, ps.assists, pe.fpid,
+                       COALESCE(date_sub('year', TRY_CAST(bio.date_of_birth AS DATE), current_date), bio.fotmob_age) AS fotmob_age
                 FROM player_season_stats ps
                 JOIN players pl USING(player_id)
                 LEFT JOIN (SELECT player_id, max(fotmob_player_id) AS fpid FROM player_enrichment
@@ -3709,7 +3793,7 @@ class SoccerDB:
             where.append("f.market_value_eur IS NOT NULL AND f.market_value_eur <= ?")
             params.append(max_value_m * 1_000_000)
         if max_age:
-            where.append("b.fotmob_age IS NOT NULL AND b.fotmob_age <= ?")
+            where.append("COALESCE(date_sub('year', TRY_CAST(b.date_of_birth AS DATE), current_date), b.fotmob_age) IS NOT NULL AND COALESCE(date_sub('year', TRY_CAST(b.date_of_birth AS DATE), current_date), b.fotmob_age) <= ?")
             params.append(max_age)
         if min_rating:
             where.append(f"{rating_sql} >= ?"); params.append(min_rating)
@@ -3719,7 +3803,7 @@ class SoccerDB:
             SELECT pl.player_name AS player, f.team,
                    COALESCE(f.detailed_position, f.main_position) AS position,
                    {rating_sql} AS rating, f.classification, f.market_value_eur,
-                   b.fotmob_age AS age, b.nationality, v.minutes,
+                   COALESCE(date_sub('year', TRY_CAST(b.date_of_birth AS DATE), current_date), b.fotmob_age) AS age, b.nationality, v.minutes,
                    {metric_sql} AS metric_val, pe.fpid
             FROM v_player_profile_full f
             JOIN players pl ON pl.player_id = f.player_id
@@ -5034,7 +5118,7 @@ class SoccerDB:
                   v.xg_per90, v.xa_per90, v.shots, v.key_passes, v.dribbles_completed,
                   v.tackles, v.interceptions, v.pass_accuracy_pct, v.duels_won_pct,
                   wy.prog_passes, wy.prog_carries,
-                  b.nationality, b.country_code, b.fotmob_age AS age,
+                  b.nationality, b.country_code, COALESCE(date_sub('year', TRY_CAST(b.date_of_birth AS DATE), current_date), b.fotmob_age) AS age,
                   (SELECT max(fotmob_player_id) FROM player_enrichment e
                    WHERE e.player_id = c.player_id AND e.fotmob_player_id IS NOT NULL) AS fpid
            FROM player_ratings_combined c
@@ -5193,7 +5277,7 @@ class SoccerDB:
             """SELECT c.player_id pid, pl.player_name nm, c.position_group grp, c.rating,
                       f.team, f.market_value_eur mv,
                       COALESCE(f.detailed_position, f.main_position, c.position_group) pos,
-                      b.fotmob_age age, b.nationality,
+                      COALESCE(date_sub('year', TRY_CAST(b.date_of_birth AS DATE), current_date), b.fotmob_age) age, b.nationality,
                       (SELECT max(fotmob_player_id) FROM player_enrichment e
                        WHERE e.player_id = c.player_id AND e.fotmob_player_id IS NOT NULL) fpid
                FROM player_ratings_combined c JOIN players pl ON pl.player_id = c.player_id
