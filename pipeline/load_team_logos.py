@@ -35,6 +35,11 @@ ALIASES = {
 # Unmatched clubs scoring >= this against ANY existing team are NOT auto-created
 # (could be a naming mismatch -> duplicate team); they're reported for an alias.
 NEW_TEAM_GUARD = 88
+# words shared by many unrelated clubs -- not evidence of a naming mismatch
+# ("Coventry City" vs "Manchester City")
+_GENERIC = {"city", "united", "town", "real", "club", "sporting", "athletic", "atletico",
+            "racing", "olympique", "borussia", "rovers", "wanderers", "county", "albion",
+            "deportivo", "hotspur", "stade", "inter", "calcio", "sport", "1899", "1900"}
 
 
 def _norm(s: str) -> str:
@@ -69,14 +74,14 @@ def _alias_or_new(con, fname: str, league_key: str):
     if r:                                         # registered by an earlier run
         return int(r[0]), r[1]
     fn = _norm(fname)
-    words = {w for w in fn.split() if len(w) >= 4}
+    words = {w for w in fn.split() if len(w) >= 4} - _GENERIC
     close = []
     for (n,) in con.execute("SELECT team_name FROM teams").fetchall():
         nn = _norm(n)
         score = fuzz.token_set_ratio(fn, nn)
         # a shared real word ("Santander") or a near-identical string; plain
         # character overlap on short names ("Le Mans" vs "Lens") is not evidence
-        if (words & {w for w in nn.split() if len(w) >= 4}) or score >= NEW_TEAM_GUARD:
+        if (words & ({w for w in nn.split() if len(w) >= 4} - _GENERIC)) or score >= NEW_TEAM_GUARD:
             close.append((n, score))
     if close:
         print(f"  ! {league_key}: '{fname}' unmatched but resembles {sorted(close, key=lambda c: -c[1])[:3]}"
