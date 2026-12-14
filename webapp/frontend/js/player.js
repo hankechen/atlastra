@@ -72,7 +72,7 @@ const PEER_TXT = {
   worldcup: 'the World Cup field, same position',
 };
 const oneTile = (def, s, scope) =>
-  `<div class="ic">${def[0]}</div><b>${fmtTile(def, s)}</b><span>${def[2]}</span>${
+  `<b>${fmtTile(def, s)}</b><span>${def[2]}</span>${
     pctBar(def[1], scope === 'worldcup' ? wcTilePct : (tilePct[scope] || {}),
            PEER_TXT[scope] || PEER_TXT.league)}`;
 
@@ -135,7 +135,7 @@ async function load(name, careerStat = 'xa', season = null) {
   _canonName = p.name;
   sideCards(p.name);                    // once the page can render — see sideCards()
   document.getElementById('crumb').textContent = p.name;
-  document.getElementById('pname').innerHTML = p.name + ' <span class="verified">✔</span>';
+  document.getElementById('pname').innerHTML = p.name;
 
   // fan comment thread (mount once per page; keyed by canonical player name)
   if (window.mountComments && !window._cmtsMounted) {
@@ -200,7 +200,7 @@ async function load(name, careerStat = 'xa', season = null) {
   if (credEl) {
     const c = p.photo_credit;
     credEl.innerHTML = c
-      ? `<a href="${c.page || '#'}" target="_blank" rel="noopener" title="${c.credit || ''} — ${c.license || ''}">📷 ${c.credit || 'Wikimedia'}${c.license ? ' · ' + c.license : ''}</a>`
+      ? `<a href="${c.page || '#'}" target="_blank" rel="noopener" title="${c.credit || ''} — ${c.license || ''}">Photo: ${c.credit || 'Wikimedia'}${c.license ? ' · ' + c.license : ''}</a>`
       : '';
   }
   document.getElementById('pteam').innerHTML = crestHTML(p.team_logo, 'crest-sm') + (p.team || '');
@@ -218,8 +218,8 @@ async function load(name, careerStat = 'xa', season = null) {
   const item = { id: p.name, name: p.name, team: p.team,
     position: p.detailed_position || p.position_group, rating: p.rating, photo: p.photo };
   const fb = document.getElementById('followBtn'), wb = document.getElementById('watchBtn');
-  const syncF = () => { const on = Store.has('players', p.name); fb.classList.toggle('on', on); fb.textContent = on ? '✓ Following' : '★ Follow'; };
-  const syncW = () => { const on = Store.has('watchlist', p.name); wb.classList.toggle('on', on); wb.textContent = on ? '🔖 On watchlist' : '🔖 Watch'; };
+  const syncF = () => { const on = Store.has('players', p.name); fb.classList.toggle('on', on); fb.textContent = on ? 'Following' : 'Follow'; };
+  const syncW = () => { const on = Store.has('watchlist', p.name); wb.classList.toggle('on', on); wb.textContent = on ? 'On watchlist' : 'Watch'; };
   fb.onclick = () => { Store.toggle('players', item); syncF(); };
   wb.onclick = () => { Store.toggle('watchlist', item); syncW(); };
   syncF(); syncW();
@@ -1022,7 +1022,7 @@ function sideCards(name) {
   // First view for a player runs the analysis (~15-30s); cached forever after.
   const sigCard = document.getElementById('sigSkillCard'), sigBox = document.getElementById('sigSkills');
   sigCard.style.display = '';
-  sigBox.innerHTML = '<div class="sig-load">✨ Analysing highlight reel…</div>';
+  sigBox.innerHTML = '<div class="sig-load">Analysing highlight reel…</div>';
   api('/api/signature_skills?name=' + encodeURIComponent(p.name)).then((s) => {
     if (!s || !s.available || !(s.skills || []).length) { sigCard.style.display = 'none'; return; }
     const esc = (t) => String(t == null ? '' : t).replace(/&/g, '&amp;').replace(/</g, '&lt;');

@@ -164,7 +164,15 @@ def _refresh(force: bool = False) -> dict:
                 SELECT team, arg_max(tn, n) FROM (
                     SELECT f.team, t.tn, count(*) n FROM v_player_profile_full f
                     JOIN t USING(player_id) GROUP BY 1, 2) GROUP BY 1""").fetchall())
+            # The profile gauge + directory card lead with the COMBINED league
+            # rating; the summary must show the same number (it said 99 vs a 92 gauge).
+            comb = dict(((n, (r, c)) for n, r, c in db.con.execute("""
+                SELECT pl.player_name, arg_max(c.rating, c.season), arg_max(c.classification, c.season)
+                FROM player_ratings_combined c JOIN players pl USING(player_id)
+                WHERE c.scope = 'league' GROUP BY 1""").fetchall()))
         for name, short, team, pos, rating, cls in rows:
+            if name in comb:
+                rating, cls = comb[name]
             if tmap.get(team) and tmap[team] != team:
                 taliases[team] = tmap[team]
             team = tmap.get(team) or team

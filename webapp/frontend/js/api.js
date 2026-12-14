@@ -91,7 +91,7 @@ const Store = {
 function wireFavBtn(btn, key, item) {
   if (!btn) return;
   const sync = () => { const on = Store.hasFav(key, item.name);
-    btn.classList.toggle('on', on); btn.textContent = on ? '♥ Favourited' : '♡ Favourite'; };
+    btn.classList.toggle('on', on); btn.textContent = on ? 'Favourited' : 'Favourite'; };
   btn.onclick = () => { Store.toggleFav(key, item); sync(); };
   sync();
 }
@@ -248,7 +248,7 @@ function initThemeToggle() {
   [...icons.children].forEach(c => { if (['🌙', '☀️', '🌗', '🌞'].includes((c.textContent || '').trim())) c.remove(); });
   const btn = document.createElement('button');
   btn.className = 'theme-toggle'; btn.id = 'themeToggle'; btn.title = 'Toggle light / dark';
-  const sync = () => { btn.textContent = document.documentElement.classList.contains('light') ? '🌙' : '☀️'; };
+  const sync = () => { btn.innerHTML = svg(document.documentElement.classList.contains('light') ? 'moon' : 'sun'); };
   btn.onclick = () => {
     const light = document.documentElement.classList.toggle('light');
     localStorage.setItem('atla_theme', light ? 'light' : 'dark');
@@ -265,7 +265,7 @@ function initNotifications() {
   initTopbarUser();
   [...icons.children].forEach(c => { if ((c.textContent || '').trim() === '🔔') c.remove(); });
   const wrap = document.createElement('div'); wrap.className = 'nbell-wrap';
-  wrap.innerHTML = `<button class="nbell" id="nbell" title="Notifications">🔔<i class="nbadge" id="nbadge"></i></button><div class="npanel" id="npanel"></div>`;
+  wrap.innerHTML = `<button class="nbell" id="nbell" title="Notifications">${svg('bell')}<i class="nbadge" id="nbadge"></i></button><div class="npanel" id="npanel"></div>`;
   icons.prepend(wrap);
   const panel = document.getElementById('npanel');
   document.getElementById('nbell').onclick = (e) => {
@@ -567,6 +567,10 @@ function flagEmoji(ccode) {
 
 // clean line icons (stroke = currentColor so they inherit nav colour)
 const ICONS = {
+  bell: '<path d="M6 9.5a6 6 0 0 1 12 0c0 5 2 6.5 2 6.5H4s2-1.5 2-6.5"/><path d="M10.3 19.5a1.9 1.9 0 0 0 3.4 0"/>',
+  sun: '<circle cx="12" cy="12" r="4"/><path d="M12 2.5v2M12 19.5v2M2.5 12h2M19.5 12h2M5.3 5.3l1.4 1.4M17.3 17.3l1.4 1.4M5.3 18.7l1.4-1.4M17.3 6.7l1.4-1.4"/>',
+  moon: '<path d="M20 14.5A8 8 0 0 1 9.5 4a8 8 0 1 0 10.5 10.5z"/>',
+  pin: '<path d="M12 21s-6.5-5.6-6.5-11a6.5 6.5 0 0 1 13 0c0 5.4-6.5 11-6.5 11z"/><circle cx="12" cy="10" r="2.3"/>',
   home: '<path d="M3 10.5 12 3l9 7.5M5.5 9.5V20h13V9.5"/>',
   live: '<circle cx="12" cy="12" r="8.5"/><circle cx="12" cy="12" r="3" fill="currentColor" stroke="none"/>',
   players: '<circle cx="12" cy="8" r="3.6"/><path d="M5 19.5c0-3.6 3.1-5.4 7-5.4s7 1.8 7 5.4"/>',
@@ -788,7 +792,7 @@ function matchRow(m) {
     : `<span class="tag">${matchDay(m.kickoff_ts)}</span>`;
   const bold = (side) => m.winner === (side === 'home' ? 1 : 2) ? ' won' : '';
   const href = m.event_id != null ? ` onclick="location.href='/match.html?id=${m.event_id}'" style="cursor:pointer"` : '';
-  const venue = m.venue ? `<div class="match-venue"${href}>📍 ${m.venue}</div>` : '';
+  const venue = m.venue ? `<div class="match-venue"${href}>${svg('pin')}${m.venue}</div>` : '';
   return `<div class="match"${href}>
     <span class="${clk}">${matchClock(m)}</span>
     <span class="tm${bold('home')}">${teamBadge(m, 'home')}<span class="nm">${m.home}</span>${rankBadge(m.home_rank)}</span>

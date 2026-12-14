@@ -65,7 +65,7 @@ setInterval(() => { if (!document.hidden) loadLiveWidget(); }, 30000);
   const chip = (r) => `<span class="ratingchip">${r}</span>`;
   let body = '';
   if (c.type === 'player') {
-    body = head('✨ ' + c.kicker, `<a class="see" href="${pHref(c.player)}">View profile</a>`) +
+    body = head(c.kicker, `<a class="see" href="${pHref(c.player)}">View profile</a>`) +
       `<a class="disc-player" href="${pHref(c.player)}">
         <span class="pic">${avatarHTML(c.photo, c.player)}</span>
         <span class="disc-main"><div class="nm">${c.player}</div>
@@ -78,10 +78,10 @@ setInterval(() => { if (!document.hidden) loadLiveWidget(); }, 30000);
         <div class="nm">${p.player}</div>${chip(p.rating)}
         <div class="sub">${p.line || (p.position || '')}</div></a>`;
     const cmp = `/compare.html?name=${encodeURIComponent(c.a.player)}&name=${encodeURIComponent(c.b.player)}`;
-    body = head('⚔ ' + c.kicker, `<a class="see" href="${cmp}">Compare →</a>`) +
+    body = head(c.kicker, `<a class="see" href="${cmp}">Compare →</a>`) +
       `<div class="disc-vs">${side(c.a)}<span class="disc-vs-x">vs</span>${side(c.b)}</div>`;
   } else if (c.type === 'stat') {
-    body = head('📊 ' + c.kicker, `<a class="see" href="${pHref(c.player)}">View profile</a>`) +
+    body = head(c.kicker, `<a class="see" href="${pHref(c.player)}">View profile</a>`) +
       `<a class="disc-player" href="${pHref(c.player)}">
         <span class="pic">${avatarHTML(c.photo, c.player)}</span>
         <span class="disc-main"><div class="disc-tag">${c.label}</div>
@@ -91,7 +91,7 @@ setInterval(() => { if (!document.hidden) loadLiveWidget(); }, 30000);
   } else if (c.type === 'match') {
     const pens = (c.home_pens != null) ? `<div class="disc-pens">pens ${c.home_pens}-${c.away_pens}</div>` : '';
     const href = c.event_id != null ? `/match.html?id=${c.event_id}` : '';
-    body = head('⚽ ' + c.kicker, `<a class="see" href="/live.html">More results</a>`) +
+    body = head(c.kicker, `<a class="see" href="/live.html">More results</a>`) +
       `<a class="disc-match"${href ? ` href="${href}"` : ''}>
         <span class="disc-m-t">${crestHTML(c.home_logo, 'crest-md') || '🛡️'}<span class="nm">${c.home}</span></span>
         <span class="disc-m-s">${c.home_score} - ${c.away_score}${pens}<div class="disc-comp">${c.competition || ''}</div></span>
@@ -111,6 +111,7 @@ setInterval(() => { if (!document.hidden) loadLiveWidget(); }, 30000);
 
   const ranks = await api('/api/rankings?limit=10');
   document.getElementById('top5').innerHTML = ranks.map(p => playerRow(p, { chip: true })).join('');
+  heroFeature(ranks);
 
   // Games rail: quick links into the games hub (mirrors the sidebar Games group).
   const GAMES = [
@@ -214,3 +215,25 @@ setInterval(() => { if (!document.hidden) loadLiveWidget(); }, 30000);
   document.getElementById('sigPromoGrid').innerHTML = cards.join('');
   document.getElementById('sigPromo').style.display = '';
 })();
+
+// Hero featured player: one of the current top-10, rotating daily, with the six
+// skill-area scores (0-100 vs position peers) behind their rating.
+async function heroFeature(ranks) {
+  const el = document.getElementById('heroFeat');
+  if (!el || !ranks || !ranks.length) return;
+  const pick = ranks[Math.floor(Date.now() / 864e5) % ranks.length];
+  let p; try { p = await api('/api/player?name=' + encodeURIComponent(pick.player)); } catch { return; }
+  const radar = (p.radar || []).slice(0, 6);
+  // same number the profile gauge leads with, so the click-through never disagrees
+  const lg = (p.ratings && p.ratings.league) || {};
+  const rating = lg.rating ?? pick.rating, cls = lg.classification || '';
+  if (!radar.length) return;
+  el.href = '/player.html?name=' + encodeURIComponent(pick.player);
+  el.innerHTML = `<div class="hf-k">Featured player</div>
+    <div class="hf-head"><div class="photo">${avatarHTML(pick.photo, pick.player)}</div>
+      <div><div class="hf-nm">${pick.player}</div><div class="hf-sub">${pick.team} · ${pick.position}</div></div>
+      <div class="hf-rt"><b>${rating}</b><span>${cls || 'League rating'}</span></div></div>
+    <div class="hf-bars">${radar.map(r => `<div class="hf-bar"><span>${r.axis}</span>
+      <div class="t"><i style="width:${Math.max(2, Math.min(100, r.value))}%"></i></div><b>${Math.round(r.value)}</b></div>`).join('')}</div>
+    <div class="hf-foot">Scores vs players in the same position · open profile →</div>`;
+}

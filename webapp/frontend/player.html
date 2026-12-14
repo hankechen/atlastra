@@ -35,19 +35,19 @@
             <div class="photo-credit" id="photoCredit"></div>
           </div>
           <div>
-            <h1 id="pname">—<span class="verified">✔</span></h1>
+            <h1 id="pname"><span class="skel" style="width:240px;height:30px"></span></h1>
             <div class="team"><span id="pteam"></span> · <span class="pos" id="ppos"></span>
               <select id="seasonSel" class="season-sel" title="View stats for a season"></select></div>
             <div class="meta">
-              <div class="m"><span>Age</span><b id="page">—</b></div>
-              <div class="m"><span>Nationality</span><b id="pnat">—</b></div>
-              <div class="m"><span>Market Value</span><b id="pmv">—</b></div>
+              <div class="m"><span>Age</span><b id="page"><span class="skel"></span></b></div>
+              <div class="m"><span>Nationality</span><b id="pnat"><span class="skel" style="width:64px"></span></b></div>
+              <div class="m"><span>Market Value</span><b id="pmv"><span class="skel" style="width:52px"></span></b></div>
               <div class="m" id="mHeight" hidden><span>Height</span><b id="pheight">—</b></div>
               <div class="m" id="mFoot" hidden><span>Preferred Foot</span><b id="pfoot">—</b></div>
               <div class="m" id="mAvgRating" hidden><span>Avg Match Rating</span><b id="pavgrating">—</b></div>
               <div class="m"><span>Contract</span><b><span class="placeholder-note">n/a</span></b></div>
             </div>
-            <div class="cta"><button id="followBtn" class="btn btn-primary">★ Follow</button><button id="favBtn" class="btn btn-ghost">♡ Favourite</button><button id="watchBtn" class="btn btn-ghost">🔖 Watch</button><a id="scoutLink" class="btn btn-ghost" href="/scoutreport.html">📋 Scout Report</a><a id="cardLink" class="btn btn-ghost" href="/card.html">🎴 Card</a><a id="compareLink" class="btn btn-ghost" href="/compare.html">⇄ Compare</a></div>
+            <div class="cta"><button id="followBtn" class="btn btn-primary">Follow</button><button id="favBtn" class="btn btn-ghost">Favourite</button><button id="watchBtn" class="btn btn-ghost">Watch</button><a id="scoutLink" class="btn btn-ghost" href="/scoutreport.html">Scout Report</a><a id="cardLink" class="btn btn-ghost" href="/card.html">Card</a><a id="compareLink" class="btn btn-ghost" href="/compare.html">Compare</a></div>
           </div>
         </div>
         <div class="totals">
@@ -106,7 +106,7 @@
       </div>
       <div class="grid" style="grid-template-columns:1fr">
         <section class="card" id="careerCompCard" style="display:none">
-        <div class="card-h"><h3>📚 All-Time by Competition</h3>
+        <div class="card-h"><h3>All-Time by Competition</h3>
           <div class="cc-ctrls"><select id="ccSince" class="season-sel" title="Only count seasons from this year on"></select>
           <div class="scopetog" id="ccTog"><button class="sct active" data-m="all">All matches</button><button class="sct" data-m="ko">Knockouts only</button></div></div></div>
         <div class="cc-wrap"><table class="cc-tbl">
@@ -117,7 +117,7 @@
       </div>
       <div class="grid" style="grid-template-columns:1fr">
         <section class="card wc-card" id="worldCupCard" style="display:none">
-        <div class="card-h"><h3>🏆 World Cup Record</h3><a class="see" href="/worldcup.html">World Cup hub →</a></div>
+        <div class="card-h"><h3>World Cup Record</h3><a class="see" href="/worldcup.html">World Cup hub →</a></div>
         <div id="worldCups" class="wc-list"></div>
         <div class="muted" style="font-size:11.5px;margin-top:10px">Atlas rating is a stats-based 0–99 tournament grade.</div>
       </section>
@@ -184,11 +184,11 @@
     <div class="ptab" data-tab="media" hidden>
       <div class="grid" style="grid-template-columns:1fr 1fr">
         <section class="card" id="hlVidCard" style="display:none">
-        <div class="card-h"><h3>🎬 Highlights &amp; Skills</h3><span class="see" id="hlVidSrc"></span></div>
+        <div class="card-h"><h3>Highlights &amp; Skills</h3><span class="see" id="hlVidSrc"></span></div>
         <a id="hlVid" class="pv-vid" href="#" target="_blank" rel="noopener"></a>
       </section>
         <section class="card" id="sigSkillCard" style="display:none">
-        <div class="card-h"><h3>✨ Signature Skills</h3><span class="see" id="sigSkillSrc"></span></div>
+        <div class="card-h"><h3>Signature Skills</h3><span class="see" id="sigSkillSrc"></span></div>
         <div id="sigSkills" class="sig-skills"></div>
       </section>
       </div>
