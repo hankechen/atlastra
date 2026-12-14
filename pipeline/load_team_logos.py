@@ -27,6 +27,14 @@ except ModuleNotFoundError:  # pragma: no cover
     from pipeline.fotmob_auth import FotmobAuth
 
 MATCH_THRESHOLD = 78
+# FotMob name -> our `teams.team_name`, for clubs the fuzzy matcher can't bridge
+# (different language / legal name). Add here when the "unmatched" warning names one.
+ALIASES = {
+    "1. FC Köln": "FC Cologne",
+}
+# Unmatched clubs scoring >= this against ANY existing team are NOT auto-created
+# (could be a naming mismatch -> duplicate team); they're reported for an alias.
+NEW_TEAM_GUARD = 88
 
 
 def _norm(s: str) -> str:
@@ -44,6 +52,42 @@ def _team_table(auth: FotmobAuth, league_id: int, season: str) -> dict:
     yr = fotmob_season(season).replace("/", "%2F")
     lg = auth.get(f"/api/data/leagues?id={league_id}&season={yr}")
     return {t["id"]: t["name"] for t in lg["table"][0]["data"]["table"]["all"]}
+
+
+def _alias_or_new(con, fname: str, league_key: str):
+    """(team_id, team_name) for a FotMob club the fuzzy pass left unmatched:
+    an explicit ALIAS, else a newly registered `teams` row for a club that has
+    never been in our warehouse (promoted sides like Coventry, Elversberg) --
+    unless it resembles ANY existing team, which is reported instead (likely a
+    naming mismatch that needs an ALIASES entry, not a duplicate team)."""
+    if fname in ALIASES:
+        r = con.execute("SELECT team_id, team_name FROM teams WHERE team_name = ?",
+                        [ALIASES[fname]]).fetchone()
+        if r:
+            return int(r[0]), r[1]
+    r = con.execute("SELECT team_id, team_name FROM teams WHERE team_name = ?", [fname]).fetchone()
+    if r:                                         # registered by an earlier run
+        return int(r[0]), r[1]
+    fn = _norm(fname)
+    words = {w for w in fn.split() if len(w) >= 4}
+    close = []
+    for (n,) in con.execute("SELECT team_name FROM teams").fetchall():
+        nn = _norm(n)
+        score = fuzz.token_set_ratio(fn, nn)
+        # a shared real word ("Santander") or a near-identical string; plain
+        # character overlap on short names ("Le Mans" vs "Lens") is not evidence
+        if (words & {w for w in nn.split() if len(w) >= 4}) or score >= NEW_TEAM_GUARD:
+            close.append((n, score))
+    if close:
+        print(f"  ! {league_key}: '{fname}' unmatched but resembles {sorted(close, key=lambda c: -c[1])[:3]}"
+              " -- add it to ALIASES")
+        return None, None
+    tid = con.execute("SELECT coalesce(max(team_id), 0) + 1 FROM teams").fetchone()[0]
+    code = "".join(ch for ch in _norm(fname).upper() if ch.isalpha())[:3]
+    con.execute("INSERT INTO teams (team_id, team_name, team_code, league_key) VALUES (?, ?, ?, ?)",
+                [tid, fname, code, league_key])
+    print(f"  + {league_key}: registered new club '{fname}' as team_id {tid}")
+    return int(tid), fname
 
 
 def load_team_logos(season: str = FOCUS_SEASON) -> None:
@@ -80,15 +124,27 @@ def load_team_logos(season: str = FOCUS_SEASON) -> None:
             matched += 1
             rows.append((tid, tname, fid, fname, lk, float(setr)))
         for fid, fname in fm.items():               # unmatched FotMob clubs
-            if int(fid) not in used_fm:
-                rows.append((None, None, int(fid), fname, lk, 0.0))
+            if int(fid) in used_fm:
+                continue
+            tid, tname = _alias_or_new(con, fname, lk)
+            if tid is not None:
+                matched += 1
+            rows.append((tid, tname, int(fid), fname, lk, 100.0 if tid is not None else 0.0))
         print(f"  {lk}: matched {matched}/{len(fm)} crests")
 
-    con.execute("DROP TABLE IF EXISTS team_logos")
-    con.execute("""CREATE TABLE team_logos
-        (team_id BIGINT, team_name VARCHAR, fotmob_team_id BIGINT,
-         fotmob_name VARCHAR, league_key VARCHAR, match_confidence DOUBLE)""")
-    con.executemany("INSERT INTO team_logos VALUES (?,?,?,?,?,?)", rows)
+    # atomic swap: now also called from a server background thread, so live
+    # requests joining team_logos must never see it missing/empty
+    con.execute("BEGIN TRANSACTION")
+    try:
+        con.execute("DROP TABLE IF EXISTS team_logos")
+        con.execute("""CREATE TABLE team_logos
+            (team_id BIGINT, team_name VARCHAR, fotmob_team_id BIGINT,
+             fotmob_name VARCHAR, league_key VARCHAR, match_confidence DOUBLE)""")
+        con.executemany("INSERT INTO team_logos VALUES (?,?,?,?,?,?)", rows)
+        con.execute("COMMIT")
+    except Exception:
+        con.execute("ROLLBACK")
+        raise
     n = con.execute("SELECT COUNT(*) FROM team_logos WHERE team_id IS NOT NULL").fetchone()[0]
     con.close()
     print(f"team_logos: {n} crests linked to a team_id "

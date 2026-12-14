@@ -85,6 +85,9 @@ STEPS = [
                                        # see [[player-total-stats-fotmob]]); INSERT OR REPLACE by PK,
                                        # never wiped by a later pipeline.load since that only ever
                                        # touches seasons present in the scraped Understat parquet.
+    ["pipeline.load_team_matches_fotmob"],  # current-season team results + xG (Understat has
+                                       # none); re-applies official league positions that
+                                       # pipeline.load's build_standings recomputes by points
     ["pipeline.load_ucl_fotmob"],     # current UCL season only, into the same ucl_player_stats table
                                        # SofaScore's loader builds (data_source='fotmob' scoped delete
                                        # + insert) -- historical seasons untouched. Must run before

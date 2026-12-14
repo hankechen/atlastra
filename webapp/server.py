@@ -49,13 +49,15 @@ def fetch_image(url: str):
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 from analytics.queries import SoccerDB, warm_pool  # noqa: E402
-from config import FOCUS_SEASON, SOFASCORE_BASE, FOTMOB_LEAGUE_IDS  # noqa: E402
+from config import FOCUS_SEASON, ANALYSIS_SEASON, SOFASCORE_BASE, FOTMOB_LEAGUE_IDS  # noqa: E402
 from webapp import auth  # noqa: E402
 
 
-def _season(q):
-    """Season code from the query string, defaulting to the current season."""
-    return (q.get("season", [FOCUS_SEASON])[0] or FOCUS_SEASON)
+def _season(q, default=None):
+    """Season code from the query string. Default FOCUS_SEASON (UCL bracket/leaders
+    still end at 2025/26); league table/fixtures/leaders pass ANALYSIS_SEASON."""
+    default = default or FOCUS_SEASON
+    return (q.get("season", [default])[0] or default)
 
 
 def _int(v, default=0):
@@ -1621,13 +1623,13 @@ def api(path: str, q: dict) -> dict | list:
             return d.web_seasons()
         if path == "/api/league_table":
             return d.web_league_table(q.get("league", ["ENG-Premier League"])[0],
-                                      _season(q))
+                                      _season(q, ANALYSIS_SEASON))
         if path == "/api/league_leaders":
             return d.web_league_leaders(q.get("league", ["ENG-Premier League"])[0],
-                                        _season(q))
+                                        _season(q, ANALYSIS_SEASON))
         if path == "/api/league_fixtures":
             return d.web_league_fixtures(q.get("league", ["ENG-Premier League"])[0],
-                                         _season(q))
+                                         _season(q, ANALYSIS_SEASON))
         if path == "/api/team":
             return d.web_team(q.get("name", ["Arsenal"])[0])
         if path == "/api/team_upcoming":      # next 5 games, all competitions (FotMob)
@@ -2375,6 +2377,30 @@ def _player_stats_refresher():
         time.sleep(PLAYER_STATS_EVERY)
 
 
+def _team_matches_refresher():
+    """Current-season team results + xG (pipeline/load_team_matches_fotmob) into
+    matches / team_match_stats / team_season_stats, so league tables (xG/xPts),
+    team form and the Tactics Lab's form nudge follow the live season -- Understat,
+    their original source, has no 2026/27 data. Re-links promoted clubs first
+    (load_team_logos, now atomic). Incremental: one matchDetails call per newly
+    finished match. Same in-process writer pattern as _ucl_stats_refresher."""
+    import time
+    from pipeline import load_team_matches_fotmob as tm
+    from pipeline.load_team_logos import load_team_logos
+    from config import DATAMB_SEASON
+    EVERY = int(os.environ.get("ATLASTRA_TEAM_MATCHES_EVERY", str(6 * 3600)))
+    time.sleep(int(os.environ.get("ATLASTRA_TEAM_MATCHES_DELAY", "420")))
+    while True:
+        try:
+            with _FOTMOB_LOCK:
+                load_team_logos(DATAMB_SEASON)
+                n = tm.refresh()
+            print(f"team matches refresh (FotMob): {n} new xG fetches", flush=True)
+        except Exception as e:                         # noqa: BLE001
+            print(f"team matches refresher: {type(e).__name__}: {str(e)[:120]}", flush=True)
+        time.sleep(EVERY)
+
+
 def _ucl_stats_refresher():
     """Rebuild the current UCL season's player stats (ucl_player_stats, data_source
     'fotmob' rows only) on a loop. See pipeline/load_ucl_fotmob.py -- previously this
@@ -2560,6 +2586,8 @@ if __name__ == "__main__":
         threading.Thread(target=_player_stats_refresher, daemon=True).start()
         print("player stats refresher: on (FotMob, per-player season totals)")
         threading.Thread(target=_ucl_stats_refresher, daemon=True).start()
+        threading.Thread(target=_team_matches_refresher, daemon=True).start()
+        print("team matches refresher: on (FotMob, current-season results + xG, 6h)")
         print("UCL stats refresher: on (FotMob, current-season player stats, daily)")
         threading.Thread(target=_season_sim_refresher, daemon=True).start()
         print("season sim refresher: on (FotMob, Monte Carlo title/top-4/relegation odds)")

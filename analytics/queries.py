@@ -888,7 +888,7 @@ class SoccerDB:
         ).df()
 
     # ----- use case 6: team performance / standings ----------------------- #
-    def league_standings(self, league_key: str, season: str = FOCUS_SEASON) -> pd.DataFrame:
+    def league_standings(self, league_key: str, season: str = ANALYSIS_SEASON) -> pd.DataFrame:
         # Current season: use FotMob's live table (pipeline/load_standings_fotmob)
         # wholesale instead of team_season_stats, which is Understat-sourced and
         # only as fresh as the last manual pipeline run. Deliberately NOT a per-row
@@ -899,7 +899,26 @@ class SoccerDB:
         # can't resolve to a FotMob row (e.g. a newly promoted club load_team_logos
         # hasn't linked yet) is simply absent rather than shown with stale numbers.
         # xG/xPts aren't in FotMob's basic table, so they're blank here.
-        if season == FOCUS_SEASON:
+        # Since Dec 2026 pipeline.load_team_matches_fotmob builds the live season's
+        # team_season_stats (with xG/xPts, official order) -- preferred when present;
+        # the basic live table is only the fallback. (This used to key on
+        # FOCUS_SEASON, which served the LIVE table under the 2025/26 label and hid
+        # 2025/26's real final table.)
+        ts = self.con.execute(
+            """
+            SELECT s.league_position AS pos, t.team_name AS team,
+                   s.matches_played AS mp, s.wins AS w, s.draws AS d, s.losses AS l,
+                   s.goals_for AS gf, s.goals_against AS ga, s.goal_difference AS gd,
+                   s.points AS pts, s.xg_for, s.xg_against, s.expected_points AS xpts
+            FROM team_season_stats s JOIN teams t USING(team_id)
+            WHERE s.league_key = ? AND s.season = ?
+            ORDER BY s.league_position
+            """,
+            [league_key, season],
+        ).df()
+        if not ts.empty or season != ANALYSIS_SEASON:
+            return ts
+        if season == ANALYSIS_SEASON:
             try:
                 df = self.con.execute(
                     """
@@ -936,7 +955,7 @@ class SoccerDB:
             [league_key, season],
         ).df()
 
-    def team_form(self, team: str, season: str = FOCUS_SEASON, last: int = 5) -> pd.DataFrame:
+    def team_form(self, team: str, season: str = ANALYSIS_SEASON, last: int = 5) -> pd.DataFrame:
         tid = self.find_team_id(team)
         if tid is None:
             return pd.DataFrame()
@@ -1901,7 +1920,7 @@ class SoccerDB:
                   "Bayern München": "Bayern", "Atlético Madrid": "Atlético",
                   "Borussia Dortmund": "Dortmund", "Milan": "Milan"}
 
-    def team_form_rating(self, team: str, season: str = FOCUS_SEASON, last: int = 6) -> dict:
+    def team_form_rating(self, team: str, season: str = ANALYSIS_SEASON, last: int = 6) -> dict:
         """Recent-form rating for a CLUB from its latest league AND UCL results — a signed
         score (~-1 weak … +1 strong, 0 = average) the Tactics Lab uses to nudge a matchup.
         Combines points-per-game + xG differential (league) with UCL results + how deep the
@@ -2952,7 +2971,7 @@ class SoccerDB:
         two different timeframes with nothing distinguishing them. Prefers
         team_results_fotmob (live, see pipeline/load_team_info.py) when it has
         rows for this team."""
-        if season == FOCUS_SEASON:
+        if season == ANALYSIS_SEASON:
             try:
                 tid = self.find_team_id(team_name)
                 live = self.con.execute(
@@ -2970,7 +2989,7 @@ class SoccerDB:
         """, [team_name, season, n]).df().iloc[:, 0].tolist()
         return list(reversed(form))
 
-    def web_standings(self, league_key: str, season: str = FOCUS_SEASON, limit: int = 6) -> list[dict]:
+    def web_standings(self, league_key: str, season: str = ANALYSIS_SEASON, limit: int = 6) -> list[dict]:
         df = self.league_standings(league_key, season).head(limit)
         return [{"pos": int(r.pos), "team": r.team, "p": int(r.mp),
                  "w": int(r.w), "d": int(r.d), "l": int(r.l),
@@ -2992,7 +3011,7 @@ class SoccerDB:
             "SELECT DISTINCT season FROM team_season_stats ORDER BY season DESC").fetchall()
         return [{"value": r[0], "label": _fmt_season(r[0])} for r in rows]
 
-    def web_league_table(self, league_key: str, season: str = FOCUS_SEASON) -> list[dict]:
+    def web_league_table(self, league_key: str, season: str = ANALYSIS_SEASON) -> list[dict]:
         """Full league standings (use case 6) — every team, with crest, xG/xPts
         and recent form. Rows link to the team page."""
         df = self.league_standings(league_key, season)
@@ -3075,7 +3094,7 @@ class SoccerDB:
                                      "value": fmt(getattr(r, key), kind)} for r in sub.itertuples()]})
         return {"available": True, "league": league_label, "leaders": leaders}
 
-    def web_league_fixtures(self, league_key: str, season: str = FOCUS_SEASON) -> dict:
+    def web_league_fixtures(self, league_key: str, season: str = ANALYSIS_SEASON) -> dict:
         """All fixtures/results for a league this season — upcoming first (if any),
         then results most-recent-first."""
         df = self.con.execute(
