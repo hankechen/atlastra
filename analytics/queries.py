@@ -1209,11 +1209,12 @@ class SoccerDB:
         ("FB", "Full-backs"), ("CB", "Centre-backs"), ("GK", "Goalkeepers"),
     ]
 
-    def web_position_rankings(self, limit: int = 20, season: str = FOCUS_SEASON,
+    def web_position_rankings(self, limit: int = 20, season: str | None = None,
                               scope: str = "league") -> dict:
         """Top-N players per fine position group by the combined rating for a scope
         ('league' or 'ucl'). Returns ordered groups, each with a ranked player list."""
         scope = "ucl" if scope == "ucl" else "league"
+        season = season or self._rating_season(scope)
         df = self.con.execute("""
             WITH r AS (
                 SELECT c.player_id, c.position_group AS grp, c.rating, c.classification,
@@ -2195,9 +2196,10 @@ class SoccerDB:
             }
         return self._tactics_player_db(name)
 
-    def _tactics_player_db(self, name: str, season: str = FOCUS_SEASON) -> dict | None:
+    def _tactics_player_db(self, name: str, season: str | None = None) -> dict | None:
         """DB season-stats fallback for a single player with no FIFA card (per-90 + pct so
         the engine's stat-derived attributes still work)."""
+        season = season or ANALYSIS_SEASON   # live season (matches profile)
         q = """
         WITH agg AS (
           SELECT player_id, sum(minutes) mins, sum(goals) g, sum(assists) a,
@@ -2383,9 +2385,10 @@ class SoccerDB:
                 out.append({"key": key, "label": label, "top": rows})
         return out
 
-    def _tactics_squad_db(self, team: str, season: str = FOCUS_SEASON) -> list[dict]:
+    def _tactics_squad_db(self, team: str, season: str | None = None) -> list[dict]:
         """Legacy DB-derived squad (Understat/FotMob season stats). Kept as a reference; the
         live path now uses FIFA rosters for clubs."""
+        season = season or ANALYSIS_SEASON   # live season (matches profile)
         q = """
         WITH agg AS (
           SELECT player_id, sum(minutes) mins, sum(goals) g, sum(assists) a,
@@ -2736,7 +2739,8 @@ class SoccerDB:
                  "photo": self.player_photo(r.fpid), "team_logo": self.team_logo(r.team)}
                 for r in df.itertuples()]
 
-    def web_spotlight(self, season: str = FOCUS_SEASON) -> dict:
+    def web_spotlight(self, season: str | None = None) -> dict:
+        season = season or ANALYSIS_SEASON   # live season (matches profile)
         def top(col, tbl="v_player_season_stats", rnd=0):
             r = self.con.execute(
                 f"SELECT pl.player_name, v.{col} AS val, v.team, "
@@ -2754,7 +2758,7 @@ class SoccerDB:
         # pipeline run. All-or-nothing like league_standings: only switch over
         # once the live table has actually been populated, rather than mixing
         # a live leader in for one stat and a stale one for another.
-        if season == FOCUS_SEASON:
+        if season == ANALYSIS_SEASON:
             try:
                 has_live = self.con.execute(
                     "SELECT EXISTS(SELECT 1 FROM player_stat_leaders_fotmob)").fetchone()[0]
@@ -2814,10 +2818,11 @@ class SoccerDB:
                 "goals": _i(r.goals), "assists": _i(r.assists),
                 "line": " · ".join(ga) if ga else None}
 
-    def web_discover(self, season: str = FOCUS_SEASON) -> dict:
+    def web_discover(self, season: str | None = None) -> dict:
         """One random 'discover' card for signed-out visitors -- rotates between a
         player spotlight, a head-to-head, a stat leader and a recent result so the
         home page feels alive without an account. Returns {} if nothing is available."""
+        season = season or self._rating_season('league')   # live season (matches profile)
         def player():
             df = self._discover_pool(season)
             if df.empty:
@@ -3012,12 +3017,13 @@ class SoccerDB:
         ("pass_accuracy_pct", "Pass Accuracy %", "pct", True), ("dribble_success_pct", "Dribble Success %", "pct", True),
     ]
 
-    def web_league_leaders(self, league_key: str, season: str = FOCUS_SEASON,
+    def web_league_leaders(self, league_key: str, season: str | None = None,
                            top: int = 3, min_minutes: int = 450) -> dict:
         """Use case 1/6: leaders in every stat (top scorers, assisters, creators,
         dribblers, defenders, …) — top N players per stat. Pass league_key='all'
         (or empty) for the combined top-5 leagues.
         """
+        season = season or ANALYSIS_SEASON   # live season (matches profile)
         import pandas as pd
         all5 = not league_key or league_key.lower() == "all"
         if all5:
@@ -3561,8 +3567,9 @@ class SoccerDB:
         return {"edition": str(season), "formation": "4-3-3",
                 "lines": [{"label": k, "players": fmt(v)} for k, v in lines.items()]}
 
-    def web_archetype(self, name: str, season: str = FOCUS_SEASON) -> dict:
+    def web_archetype(self, name: str, season: str | None = None) -> dict:
         """One archetype: definition + its top players (by fit, then rating)."""
+        season = season or self._rating_season('league')   # live season (matches profile)
         grp, defn = self._archetype_def(name)
         if not defn:
             return {}
@@ -3617,10 +3624,11 @@ class SoccerDB:
     def web_scout(self, pos: str = "all", metric: str = "rating",
                   max_value_m: float = 0, min_minutes: int = 450,
                   max_age: int = 0, min_rating: int = 0,
-                  limit: int = 40, season: str = FOCUS_SEASON) -> dict:
+                  limit: int = 40, season: str | None = None) -> dict:
         """Player Finder: filter the player pool by position, budget (market-value
         ceiling, €m), reliability (min minutes), age and rating, ranked by a chosen
         metric. Returns the metric catalogue + matching players."""
+        season = season or self._rating_season('league')   # live season (matches profile)
         metric = metric if metric in self.SCOUT_METRICS else "rating"
         col = self.SCOUT_METRICS[metric][0]
         rating_sql = "COALESCE(c.rating, f.rating)"
@@ -5049,7 +5057,8 @@ class SoccerDB:
     #  formation's pitch layout. The client drafts an XI within a budget; scoring vs
     #  the optimal XI uses web_best_xi.
     def web_draft_pool(self, formation: str = "4-3-3", min_minutes: int = 600,
-                       per_cat: int = 60, season: str = FOCUS_SEASON) -> dict:
+                       per_cat: int = 60, season: str | None = None) -> dict:
+        season = season or self._rating_season('league')   # live season (matches profile)
         lines_def = self._FORMATIONS.get(formation)
         if not lines_def:
             return {"available": False, "error": "Unknown formation."}
@@ -6243,9 +6252,10 @@ class SoccerDB:
             "photo": self.player_photo(r.fpid),
         } for r in df.itertuples()]
 
-    def web_squad_key_players(self, names: list, top: int = 3, season: str = FOCUS_SEASON) -> list:
+    def web_squad_key_players(self, names: list, top: int = 3, season: str | None = None) -> list:
         """Match SofaScore squad names to our warehouse and return the top-rated few
         (for national-team match previews — most internationals play in the top-5)."""
+        season = season or self._rating_season('league')   # live season (matches profile)
         seen, found = set(), []
         for nm in (names or [])[:30]:
             pid = self.find_player_id(nm, season)
