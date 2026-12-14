@@ -3261,7 +3261,7 @@ class SoccerDB:
             "squad": squad_rows,
         }
 
-    def web_search(self, query: str, season: str = FOCUS_SEASON, limit: int = 12) -> dict:
+    def web_search(self, query: str, season: str = ANALYSIS_SEASON, limit: int = 12) -> dict:
         """Use case 8: unified player + team search for one query string."""
         q = (query or "").strip()
         if not q:
@@ -3324,7 +3324,9 @@ class SoccerDB:
                          "team_logo": self.team_logo(r.team), "photo": self.player_photo(r.fpid),
                          "goals": _i(r.goals), "assists": _i(r.assists),
                          "season": _fmt_season(r.last_season),
-                         "former": r.last_season != season}
+                         # not in the top 5 this season OR last: a 2025/26-only
+                         # player (injured, not yet played) isn't "former"
+                         "former": r.last_season < min(season, PREV_ANALYSIS_SEASON)}
                         for r in pdf.itertuples()],
             "teams": [{"team": r.team_name, "league": r.league, "country": r.country,
                        "team_logo": self.team_logo(r.team_name)} for r in tdf.itertuples()],
