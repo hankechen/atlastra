@@ -147,7 +147,27 @@ def _per90(value, minutes):
     return round(value / minutes * 90, 3) if (value is not None and minutes) else None
 
 
-def _match_league(con, league_key: str, fm_rows: list) -> list:
+def _prev_season(code: str) -> str:
+    return f"{int(code[:2]) - 1:02d}{int(code[2:]) - 1:02d}"
+
+
+def _global_pool(con) -> dict:
+    """normalized full name -> set of player_ids, over EVERY top-5 league in
+    FOCUS_SEASON and the season before. Used only to recover cross-league
+    transfers (e.g. Yan Diomande, Bundesliga 25/26 -> La Liga 26/27), whose id
+    is never in the destination league's per-league pool."""
+    out: dict = {}
+    for pid, name in con.execute(
+            "SELECT DISTINCT ps.player_id, p.player_name FROM player_season_stats ps "
+            "JOIN players p USING (player_id) WHERE ps.season IN (?, ?)",
+            [FOCUS_SEASON, _prev_season(FOCUS_SEASON)]).fetchall():
+        key = " ".join(sorted(_norm(name).split()))
+        if key:
+            out.setdefault(key, set()).add(int(pid))
+    return out
+
+
+def _match_league(con, league_key: str, fm_rows: list, global_pool: dict | None = None) -> list:
     """fuzzy-match this league's FotMob rows to an existing internal player_id,
     using the SAME phase1(token_sort)/phase2(token_set) pattern pipeline.load_enrich
     already runs in production for the same problem."""
@@ -188,6 +208,20 @@ def _match_league(con, league_key: str, fm_rows: list) -> list:
         claimed.add(pid_fm)
         used.add(our_id)
         matched.append((our_id, r))
+
+    # phase 3: cross-league transfers. EXACT full-name match only (token order
+    # and accents ignored), and only when the name maps to exactly one player
+    # -- a fuzzy pass over the whole top-5 pool would invent links (see memory
+    # fotmob-name-matching on why loose passes are rejected).
+    if global_pool:
+        for pid_fm, r, target in leftover:
+            if pid_fm in claimed:
+                continue
+            hits = global_pool.get(" ".join(sorted(target.split())), set()) - used
+            if len(hits) == 1:
+                our_id = next(iter(hits))
+                used.add(our_id)
+                matched.append((our_id, r))
     return matched
 
 
@@ -208,16 +242,22 @@ def refresh() -> int:
         team_map = {int(fid): int(tid) for tid, fid in
                     con.execute("SELECT team_id, fotmob_team_id FROM team_logos "
                                 "WHERE team_id IS NOT NULL AND fotmob_team_id IS NOT NULL").fetchall()}
+        global_pool = _global_pool(con)
+        # position carries over from the player's latest row in ANY league,
+        # so cross-league transfers keep theirs too
+        pos_map = {}
+        for season in (_prev_season(FOCUS_SEASON), FOCUS_SEASON):   # latest wins
+            pos_map.update({int(pid): (pos, grp) for pid, pos, grp in con.execute(
+                "SELECT player_id, arg_max(position, minutes), arg_max(position_group, minutes) "
+                "FROM player_season_stats WHERE season = ? GROUP BY player_id",
+                [season]).fetchall()})
         total = 0
         for league_key, league_id in FOTMOB_LEAGUE_IDS.items():
             fm_rows, season_code = _fetch_league(league_id)
             if not season_code:
                 print(f"  ! {league_key}: no current season id yet -- skipped")
                 continue
-            matched = _match_league(con, league_key, fm_rows)
-            pos_map = {int(pid): (pos, grp) for pid, pos, grp in con.execute(
-                "SELECT player_id, position, position_group FROM player_season_stats "
-                "WHERE league_key = ? AND season = ?", [league_key, FOCUS_SEASON]).fetchall()}
+            matched = _match_league(con, league_key, fm_rows, global_pool)
 
             rows = []
             for our_id, r in matched:
