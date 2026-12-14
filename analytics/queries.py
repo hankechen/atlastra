@@ -1112,7 +1112,21 @@ class SoccerDB:
         return {"leagues": row[0], "teams": row[1], "players": row[2],
                 "matches": row[3], "stats_tracked": 250}
 
-    def web_rankings(self, limit: int = 10, season: str = FOCUS_SEASON) -> list[dict]:
+    def _rating_season(self, scope: str = "league", floor: int = 300) -> str:
+        """Season the headline rating lists should show: the live season once it
+        has a real pool of combined ratings (same season the profile gauge uses),
+        else the previous one -- so early August doesn't show an empty board."""
+        n = self.con.execute(
+            "SELECT count(*) FROM player_ratings_combined WHERE scope = ? AND season = ?",
+            [scope, ANALYSIS_SEASON]).fetchone()[0]
+        need = floor if scope == "league" else floor // 3
+        return ANALYSIS_SEASON if n >= need else PREV_ANALYSIS_SEASON
+
+    def web_rankings(self, limit: int = 10, season: str | None = None,
+                     min_minutes: int = 900) -> list[dict]:
+        # min_minutes: a half-season sample can rate a 600-minute player 89; the
+        # home Top-10 should lead with ratings that have real minutes behind them.
+        season = season or self._rating_season("league")
         # combined-League rating (same engine the directory + profile use) so the
         # Top-10 rail agrees with the rest of the app; full names via players join.
         df = self.con.execute("""
@@ -1125,9 +1139,9 @@ class SoccerDB:
             LEFT JOIN (SELECT player_id, max(fotmob_player_id) AS fpid FROM player_enrichment
                        WHERE fotmob_player_id IS NOT NULL GROUP BY player_id) pe
                    ON pe.player_id = c.player_id
-            WHERE c.scope = 'league' AND c.season = ?
+            WHERE c.scope = 'league' AND c.season = ? AND c.minutes >= ?
             ORDER BY c.rating DESC, c.percentile DESC LIMIT ?
-        """, [season, limit]).df()
+        """, [season, min_minutes, limit]).df()
         return [{"rank": i + 1, "player": r.player, "team": r.team,
                  "position": r.position, "rating": int(r.rating),
                  "photo": self.player_photo(r.fpid), "team_logo": self.team_logo(r.team)}
@@ -2475,7 +2489,7 @@ class SoccerDB:
                      "DEF": ["FB", "CB"], "GK": ["GK"]}
 
     def web_players(self, group: str = "all", search: str | None = None,
-                    limit: int = 24, season: str = FOCUS_SEASON,
+                    limit: int = 24, season: str | None = None,
                     scope: str = "league") -> list[dict]:
         """Top-rated players for the directory grid: full name, team, position,
         rating/classification, market value and this season's G/A. Uses
@@ -2486,6 +2500,9 @@ class SoccerDB:
         combined engine doesn't cover (notably GKs) fall back to the datamb
         rating. scope='ucl' -> only Champions League players, showing the
         combined-UCL rating and their UCL G/A."""
+        if season is None and scope in ("league", "ucl"):
+            season = self._rating_season(scope)     # match the profile gauge's season
+        season = season or FOCUS_SEASON
         if scope == "ucl":
             return self._web_players_ucl(group, search, limit, season)
         if scope == "former":
