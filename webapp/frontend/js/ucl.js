@@ -80,22 +80,49 @@ async function loadLeaders() {
     <div class="ll-grid">${d.leaders.map(card).join('')}</div></section>`;
 }
 
-const SUBS = [['bracket', 'Bracket', loadBracket],
+// ---- sub-tab: League-phase table (live season only, FotMob) ----
+async function loadTable() {
+  const d = await api('/api/ucl_table');
+  if (!d.available || !d.rows.length) { _content().innerHTML = '<div class="empty">League table unavailable right now.</div>'; return; }
+  const zone = { r16: 'Round of 16', po: 'Knockout play-offs', out: 'Eliminated' };
+  _content().innerHTML = `<section class="card"><div class="card-h"><h3>League phase</h3>
+      <span class="see">${seasonLabel()} · live</span></div>
+    <div class="ltbl-wrap"><table class="ltbl"><thead><tr>
+      <th>#</th><th>Team</th><th>P</th><th>W</th><th>D</th><th>L</th><th>GF</th><th>GA</th><th>GD</th><th>Pts</th>
+    </tr></thead><tbody>${d.rows.map(t => `
+      <tr class="ltbl-row ucl-z-${t.zone}"${t.link ? ` onclick="location.href='${teamHref(t.link)}'"` : ' style="cursor:default"'} title="${zone[t.zone]}">
+        <td class="pos">${t.pos}</td>
+        <td class="tcell"><span class="crest-w">${crestHTML(t.team_logo, 'crest-md')}</span><span class="tn">${t.team}</span></td>
+        <td>${t.p}</td><td>${t.w}</td><td>${t.d}</td><td>${t.l}</td><td>${t.gf ?? '—'}</td><td>${t.ga ?? '—'}</td>
+        <td class="${t.gd > 0 ? 'pos-n' : t.gd < 0 ? 'neg-n' : ''}">${t.gd > 0 ? '+' : ''}${t.gd}</td>
+        <td><b>${t.pts}</b></td>
+      </tr>`).join('')}</tbody></table></div>
+    <div class="ucl-zones"><span class="z r16">1–8 Round of 16</span><span class="z po">9–24 Knockout play-offs</span><span class="z out">25–36 Eliminated</span></div>
+    </section>`;
+}
+
+const ALL_SUBS = [['table', 'League Table', loadTable], ['bracket', 'Bracket', loadBracket],
   ['results', 'Results', loadResults], ['leaders', 'Stat Leaders', loadLeaders]];
-const runSub = () => (SUBS.find(s => s[0] === curSub)[2])();
+// The live season has no fixtures in our warehouse yet: table + leaders only.
+const tableOnly = () => !!(SEASONS.find(s => s.value === curSeason) || {}).table_only;
+let SUBS = ALL_SUBS;
+const subsFor = () => ALL_SUBS.filter(s => tableOnly() ? ['table', 'leaders'].includes(s[0]) : s[0] !== 'table');
+const runSub = () => (SUBS.find(s => s[0] === curSub) || SUBS[0])[2]();
 
 // champion banner above the tabs (only once a Final is decided)
 async function renderChampion() {
   const el = document.getElementById('uclChampion');
+  if (tableOnly()) { el.innerHTML = ''; return; }
   const d = await comp();
   el.innerHTML = d.champion ? `<div class="ucl-champ">
-      <span class="ucl-trophy">🏆</span>
       <span class="ucl-champ-x"><small>${seasonLabel()} winners</small>
         <a href="${teamHref(d.champion.team)}">${crestHTML(d.champion.team_logo, 'crest-md')}<b>${d.champion.team}</b></a></span>
     </div>` : '';
 }
 
 function render() {
+  SUBS = subsFor();
+  if (!SUBS.some(s => s[0] === curSub)) curSub = SUBS[0][0];
   const opts = SEASONS.map(s =>
     `<option value="${s.value}"${s.value === curSeason ? ' selected' : ''}>${s.label}</option>`).join('');
   document.getElementById('uclBody').innerHTML =
@@ -112,7 +139,7 @@ function render() {
     curSub = t.dataset.k; runSub();
   });
   document.getElementById('uclSeason').onchange = (e) => {
-    curSeason = e.target.value; renderChampion(); runSub();
+    curSeason = e.target.value; render();
   };
   renderChampion();
   runSub();

@@ -1389,7 +1389,14 @@ class SoccerDB:
         """Seasons available for the Champions League hub, newest first."""
         rows = self.con.execute(
             "SELECT DISTINCT season FROM ucl_matches ORDER BY season DESC").fetchall()
-        return [{"value": r[0], "label": _fmt_season(r[0])} for r in rows]
+        out = [{"value": r[0], "label": _fmt_season(r[0])} for r in rows]
+        # The live season's fixtures aren't in ucl_matches (SofaScore-sourced, stops
+        # at 2025/26); until they are, the hub shows its league-phase TABLE (live
+        # from FotMob, /api/ucl_table) + stat leaders for it -- no bracket/results.
+        if not any(o["value"] == ANALYSIS_SEASON for o in out):
+            out.insert(0, {"value": ANALYSIS_SEASON, "label": _fmt_season(ANALYSIS_SEASON),
+                           "table_only": True})
+        return out
 
     @staticmethod
     def _ucl_round_meta(rnd: str):

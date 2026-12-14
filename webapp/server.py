@@ -1573,6 +1573,8 @@ def api(path: str, q: dict) -> dict | list:
             return d.web_national_teams()
         if path == "/api/ucl_seasons":
             return d.web_ucl_seasons()
+        if path == "/api/ucl_table":
+            return _ucl_table(d)
         if path == "/api/ucl":
             return d.web_ucl_competition(_season(q))
         if path == "/api/ucl_leaders":
@@ -2375,6 +2377,48 @@ def _player_stats_refresher():
         except Exception as e:                         # noqa: BLE001
             print(f"player stats refresher: {type(e).__name__}: {str(e)[:120]}", flush=True)
         time.sleep(PLAYER_STATS_EVERY)
+
+
+_UCL_TABLE: dict = {}          # {"at": epoch, "data": payload}
+
+
+def _ucl_table(d) -> dict:
+    """Live Champions League league-phase table from FotMob (one signed leagues
+    call, cached 15 min). Clubs we know link to their team page; zones follow the
+    36-team format: 1-8 Round of 16, 9-24 knockout play-offs, 25-36 out."""
+    import time
+    if _UCL_TABLE.get("data") and time.time() - _UCL_TABLE["at"] < 900:
+        return _UCL_TABLE["data"]
+    from pipeline.fotmob_auth import FotmobAuth
+    from config import FOTMOB_UCL_LEAGUE_ID
+    try:
+        lg = FotmobAuth().get(f"/api/data/leagues?id={FOTMOB_UCL_LEAGUE_ID}")
+        rows = lg["table"][0]["data"]["table"]["all"]
+    except Exception as e:                                 # noqa: BLE001
+        if _UCL_TABLE.get("data"):
+            return _UCL_TABLE["data"]                      # serve stale over nothing
+        return {"available": False, "error": f"FotMob table unavailable ({type(e).__name__})"}
+    known = dict(d.con.execute(
+        "SELECT fotmob_team_id, team_name FROM team_logos WHERE team_id IS NOT NULL").fetchall())
+    out = []
+    for r in rows:
+        try:
+            gf, ga = (int(x) for x in str(r.get("scoresStr", "0-0")).split("-"))
+        except ValueError:
+            gf = ga = None
+        pos = int(r.get("idx") or len(out) + 1)
+        out.append({
+            "pos": pos, "team": r.get("name"), "fotmob_id": r.get("id"),
+            "link": known.get(int(r["id"])) if r.get("id") else None,
+            "team_logo": f"https://images.fotmob.com/image_resources/logo/teamlogo/{r.get('id')}.png",
+            "p": r.get("played"), "w": r.get("wins"), "d": r.get("draws"), "l": r.get("losses"),
+            "gf": gf, "ga": ga, "gd": r.get("goalConDiff"), "pts": r.get("pts"),
+            "zone": "r16" if pos <= 8 else "po" if pos <= 24 else "out",
+        })
+    data = {"available": bool(out), "season": ANALYSIS_SEASON, "rows": out,
+            "updated": int(time.time())}
+    _UCL_TABLE.update(at=time.time(), data=data)
+    return data
 
 
 def _team_matches_refresher():
