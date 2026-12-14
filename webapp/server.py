@@ -1664,6 +1664,9 @@ def api(path: str, q: dict) -> dict | list:
             return d.web_ucl_seasons()
         if path == "/api/ucl_table":
             return _ucl_table(d)
+        if path == "/api/rating_explain":
+            return d.web_rating_explain(q.get("name", [""])[0], q.get("season", [None])[0] or None,
+                                        q.get("scope", ["league"])[0])
         if path == "/api/predictions/summary":
             from webapp import prediction_log
             return prediction_log.summary()

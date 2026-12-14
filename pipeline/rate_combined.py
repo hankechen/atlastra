@@ -271,10 +271,15 @@ def _gk_ucl_df(con, season: str, min_min: int) -> pd.DataFrame:
 
 def _rate_group(g: pd.DataFrame, group_label: str, weights: dict,
                 metrics: dict, K: int, gain: float = 1.0) -> pd.DataFrame:
+    """Returns (ratings, explain): `explain` is the per-player, per-metric breakdown
+    of the SAME computation (weight, value, signed z, weighted contribution, rank
+    within the group) -- what the profile's "How this rating works" panel shows,
+    so the explanation can't drift from the number."""
     w = weights
     total = sum(w.values())
     C = pd.Series(0.0, index=g.index)
     mins = pd.to_numeric(g["minutes"], errors="coerce").fillna(0)
+    ex = []
     for m, (per90, inv) in metrics.items():
         if m not in w:
             continue
@@ -282,10 +287,19 @@ def _rate_group(g: pd.DataFrame, group_label: str, weights: dict,
         if per90:                                    # 50% per-90 + 50% cumulative
             s90 = x / mins.replace(0, np.nan) * 90
             z = 0.5 * _zscore(s90) + 0.5 * _zscore(x)
+            shown = s90
         else:
             z = _zscore(x)
-        C = C + (w[m] / total) * (-z if inv else z)
-    C_adj = mins / (mins + K) * C
+            shown = x
+        zs = -z if inv else z
+        C = C + (w[m] / total) * zs
+        ex.append(pd.DataFrame({
+            "player_id": g["player_id"].values, "metric": m, "per90": per90, "lower_better": inv,
+            "weight": round(w[m] / total, 4), "value": shown.round(3).values,
+            "z": zs.round(3).values, "contrib": ((w[m] / total) * zs).round(4).values,
+            "pct": (zs.rank(pct=True) * 100).round(1).values}))
+    shrink = mins / (mins + K)
+    C_adj = shrink * C
     mu, sigma = C_adj.mean(), C_adj.std(ddof=0)
     # per-position gain scales the spread (calibration); soft-knee curve maps to 1-99
     S = ((C_adj - mu) / sigma if sigma else C_adj * 0) * gain
@@ -294,13 +308,22 @@ def _rate_group(g: pd.DataFrame, group_label: str, weights: dict,
         "player_id": g["player_id"].values, "player": g["player_name"].values,
         "position_group": group_label, "minutes": mins.astype(int).values,
         "rating": rating.astype(int).values, "composite_adj": C_adj.round(4).values,
-    }).sort_values("rating", ascending=False).reset_index(drop=True)
+        "shrink": shrink.round(3).values,
+    # ties on the rounded rating break on the unrounded score, then id -- was an
+    # unstable sort on rating alone, so WHICH tied player was rank 1 (and so got
+    # "Best In Position") could change between identical runs
+    }).sort_values(["rating", "composite_adj", "player_id"], ascending=[False, False, True],
+                   kind="mergesort").reset_index(drop=True)
     out["rank_in_group"] = np.arange(1, len(out) + 1)
     n = len(out)
     pr = out["composite_adj"].rank(method="min") - 1
     out["percentile"] = (pr / (n - 1) * 100).round(1) if n > 1 else 50.0
     out["classification"] = [_classify(r, k) for r, k in zip(out["rating"], out["rank_in_group"])]
-    return out.drop(columns="composite_adj")
+    out["group_size"] = n
+    explain = pd.concat(ex, ignore_index=True) if ex else pd.DataFrame()
+    if not explain.empty:
+        explain["position_group"] = group_label
+    return out.drop(columns="composite_adj"), explain
 
 
 # Manual overrides for the DISPLAYED (combined-League) rating, keyed by Understat
@@ -369,15 +392,18 @@ def _rate_one_season(con, season: str) -> pd.DataFrame:
     mv_mult = _market_gain_mult(con, season, pid2fine)
     gain = {g: BASE_GAIN[g] * mv_mult[g] for g in BASE_GAIN}
 
-    frames = []
+    frames, explains = [], []
     for scope, (K, min_min) in SCOPES.items():
         s = df[(df["scope"] == scope) & (pd.to_numeric(df["minutes"]) >= min_min)
                & df["position_group"].isin(WEIGHTS.keys())]
         for grp, g in s.groupby("position_group"):
             w = SCOPE_WEIGHTS.get(scope, {}).get(grp, WEIGHTS[grp])
-            r = _rate_group(g, grp, w, METRICS, K, gain.get(grp, 1.0))
+            r, e = _rate_group(g, grp, w, METRICS, K, gain.get(grp, 1.0))
             r["scope"] = scope
             frames.append(r)
+            if not e.empty:
+                e["scope"] = scope
+                explains.append(e)
         # GKs: own vector over keeper stats, sourced per scope (see _gk_*_df)
         gk = (_gk_league_df(con, season, min_min) if scope == "league"
               else _gk_ucl_df(con, season, min_min))
@@ -386,14 +412,20 @@ def _rate_one_season(con, season: str) -> pd.DataFrame:
                 "SELECT player_id, player_name FROM players").fetchall())
             gk = gk.copy()
             gk["player_name"] = [names.get(int(p)) for p in gk["player_id"]]
-            r = _rate_group(gk, "GK", GK_WEIGHTS, GK_METRICS, K, gain["GK"])
+            r, e = _rate_group(gk, "GK", GK_WEIGHTS, GK_METRICS, K, gain["GK"])
             r["scope"] = scope
             frames.append(r)
+            if not e.empty:
+                e["scope"] = scope
+                explains.append(e)
     if not frames:
-        return pd.DataFrame()
+        return pd.DataFrame(), pd.DataFrame()
     out = pd.concat(frames, ignore_index=True)
     out["season"] = season
-    return out
+    ex = pd.concat(explains, ignore_index=True) if explains else pd.DataFrame()
+    if not ex.empty:
+        ex["season"] = season
+    return out, ex
 
 
 def rate_combined(season: str = FOCUS_SEASON, all_seasons: bool = True) -> None:
@@ -406,8 +438,10 @@ def rate_combined(season: str = FOCUS_SEASON, all_seasons: bool = True) -> None:
             "SELECT DISTINCT season FROM v_stats_combined_player ORDER BY season").fetchall()]
     else:
         seasons = [season]
-    parts = [o for s in seasons if not (o := _rate_one_season(con, s)).empty]
-    out = pd.concat(parts, ignore_index=True)
+    res = [_rate_one_season(con, s) for s in seasons]
+    out = pd.concat([o for o, _ in res if not o.empty], ignore_index=True)
+    explain = pd.concat([e for _, e in res if not e.empty], ignore_index=True)
+    out["raw_rating"] = out["rating"]             # before any reputation pin below
 
     # Reputation pins apply ONLY to the current season (they're a "this season"
     # judgement, not a claim about the player's whole history).
@@ -418,11 +452,19 @@ def rate_combined(season: str = FOCUS_SEASON, all_seasons: bool = True) -> None:
         out.loc[m, "classification"] = [_classify(r, k) for r, k in
                                         zip(out.loc[m, "rating"], out.loc[m, "rank_in_group"])]
 
+    con.execute("BEGIN TRANSACTION")
     con.execute("DROP TABLE IF EXISTS player_ratings_combined")
     con.execute("""CREATE TABLE player_ratings_combined AS SELECT
         player_id, season, scope, position_group, minutes, rating,
-        rank_in_group, percentile, classification FROM out""")
+        rank_in_group, percentile, classification,
+        raw_rating, shrink, group_size FROM out""")
+    con.execute("DROP TABLE IF EXISTS player_rating_explain")
+    con.execute("""CREATE TABLE player_rating_explain AS SELECT
+        player_id, season, scope, position_group, metric, per90, lower_better,
+        weight, value, z, contrib, pct FROM explain""")
+    con.execute("COMMIT")
     con.execute("CREATE INDEX IF NOT EXISTS idx_prc ON player_ratings_combined(player_id, season)")
+    con.execute("CREATE INDEX IF NOT EXISTS idx_pre ON player_rating_explain(player_id, season, scope)")
     n_l = (out["scope"] == "league").sum()
     n_u = (out["scope"] == "ucl").sum()
     con.close()

@@ -330,6 +330,17 @@ async function load(name, careerStat = 'xa', season = null) {
       document.getElementById('cWc').textContent = `${wc.classification} · ${wc.apps} app${wc.apps === 1 ? '' : 's'}`;
       drawGauge('gaugeWc', wc.rating);
     } else { wcBox.style.display = 'none'; }
+    // confidence + rank under each gauge, and the "How is this rated?" breakdown
+    const sub = (id, r) => {
+      const el = document.getElementById(id);
+      if (!el || !r || !r.confidence) return;
+      const c = r.confidence;
+      el.insertAdjacentHTML('afterend', `<div class="rg-sub">
+        <span class="conf conf-${c.level.toLowerCase()}" title="Based on ${Number(r.minutes).toLocaleString()} minutes. Ratings are pulled toward average until a player has a real sample: high confidence from ${c.high_at.toLocaleString()} min.">${c.level} confidence</span>
+        ${r.rank ? `<span class="rk">#${r.rank} of ${r.group_size}</span>` : ''}</div>`);
+    };
+    sub('cLeague', lg); sub('cUcl', ucl);
+    setupRatingExplain(p.name, p.season, { league: lg, ucl });
   }
 
   // total + per-90 stat tiles, each with its own League/UCL/Combined scope toggle
@@ -1089,3 +1100,59 @@ function sideCards(name) {
   const fromHash = target && target.closest('.ptab');
   show(fromHash ? fromHash.dataset.tab : (new URL(location.href).searchParams.get('tab') || 'overview'), false);
 })();
+
+
+// ---- "How is this rated?" -- per-stat breakdown from the engine's own rows ---- //
+function setupRatingExplain(name, season, have) {
+  const btn = document.getElementById('rxToggle'), box = document.getElementById('ratingExplain');
+  if (!btn || !box) return;
+  const scopes = ['league', 'ucl'].filter((s) => have[s]);
+  box.hidden = true; box.innerHTML = ''; btn.setAttribute('aria-expanded', 'false');
+  btn.style.display = scopes.length ? '' : 'none';
+  if (!scopes.length) return;
+  let scope = scopes[0];
+  const cache = {};
+  const esc = (t) => String(t ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;');
+  const fmt = (st) => {
+    if (st.value == null) return '—';
+    if (st.metric.endsWith('_pct')) return st.value.toFixed(1) + '%';
+    return st.per90 || st.metric.endsWith('per_90') ? st.value.toFixed(2) + ' /90' : String(st.value);
+  };
+  async function render() {
+    box.innerHTML = '<div class="placeholder-note">Loading…</div>';
+    const key = scope;
+    cache[key] = cache[key] || await api(`/api/rating_explain?name=${encodeURIComponent(name)}&season=${encodeURIComponent(season || '')}&scope=${scope}`).catch(() => ({}));
+    const e = cache[key];
+    if (!e || !e.available) { box.innerHTML = '<div class="placeholder-note">Breakdown not available for this rating yet.</div>'; return; }
+    const c = e.confidence || {};
+    const maxAbs = Math.max(...e.stats.map((s) => Math.abs(s.contrib || 0)), 0.01);
+    const tabs = scopes.length > 1 ? `<div class="rx-tabs">${scopes.map((s) =>
+      `<button type="button" data-s="${s}" class="${s === scope ? 'on' : ''}">${s === 'ucl' ? 'UCL' : 'League'}</button>`).join('')}</div>` : '';
+    box.innerHTML = `${tabs}
+      <p class="rx-lead">${e.override ? 'On these stats alone: ' : `<b>${e.rating}</b> = `}rank <b>#${e.rank}</b> of ${e.group_size} ${esc(e.group_label)}
+        in ${e.scope === 'ucl' ? 'the Champions League' : 'the top-5 leagues'}, ${esc(e.season_label)}.
+        Each stat below is compared only with other ${esc(e.group_label)} (min. ${e.min_minutes} min), weighted for the position, and summed.</p>
+      ${e.override ? `<p class="rx-note">The ${e.rating} shown is set by hand: the stats alone give <b>${e.override.computed}</b>. The shared stat set under-rates some players (e.g. defenders on dominant teams who rarely need to make tackles).</p>` : ''}
+      <div class="rx-wrap"><table class="rx-t"><thead><tr><th>Stat</th><th>Weight</th><th>Value</th><th title="Percentile among ${esc(e.group_label)}">Pctl</th><th>Effect</th></tr></thead><tbody>
+      ${e.stats.map((s) => {
+        const w = Math.round(Math.abs(s.contrib || 0) / maxAbs * 100);
+        return `<tr><td>${esc(s.label)}${s.lower_better ? ' <span class="muted">(lower better)</span>' : ''}</td>
+          <td>${s.weight}%</td><td>${fmt(s)}</td>
+          <td>${s.pct == null ? '—' : ordinal(s.pct)}</td>
+          <td><span class="rx-bar ${s.contrib < 0 ? 'neg' : 'pos'}" style="--w:${w}%"></span></td></tr>`;
+      }).join('')}</tbody></table></div>
+      <p class="rx-foot"><b>${esc(c.level)} confidence</b> · ${Number(e.minutes).toLocaleString()} minutes.
+        Small samples are pulled toward the group average (this one keeps ${Math.round((c.factor || 0) * 100)}% of its raw score),
+        so a hot half-season can't top the chart on its own. High confidence from ${(c.high_at || 0).toLocaleString()} min.
+        Counting stats blend per-90 rate and season total 50/50.</p>
+      <p class="rx-foot">Tiers: ${e.tiers.map((t) => `${esc(t.label)} (${esc(t.range)})`).join(' · ')}.</p>`;
+    box.querySelectorAll('.rx-tabs button').forEach((b) => b.onclick = () => { scope = b.dataset.s; render(); });
+  }
+  btn.onclick = () => {
+    const open = box.hidden;
+    box.hidden = !open; btn.setAttribute('aria-expanded', String(open));
+    btn.textContent = open ? 'Hide breakdown' : 'How is this rated?';
+    if (open) render();
+  };
+  btn.textContent = 'How is this rated?';
+}

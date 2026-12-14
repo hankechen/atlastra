@@ -296,6 +296,42 @@ def _pool_release():
         _POOL["last"] = time.time()
 
 
+# ---- rating explainer (profile "How this rating works") ---------------------- #
+# Mirrors pipeline/rate_combined.py's constants; the per-stat breakdown itself is
+# written BY that engine (player_rating_explain), so it can't drift from the number.
+RATING_SHRINK_K = {"league": 600, "ucl": 300}
+RATING_MIN_MIN = {"league": 600, "ucl": 270}
+POS_GROUP_LABEL = {"ST": "strikers", "W": "wingers", "AM": "attacking midfielders",
+                   "CM": "central midfielders", "DM": "defensive midfielders",
+                   "FB": "full-backs", "CB": "centre-backs", "GK": "goalkeepers"}
+RATING_METRIC_LABEL = {
+    "goals": "Goals", "assists": "Assists", "xg": "Expected goals (xG)", "shots": "Shots",
+    "chances_created": "Chances created", "big_chances_created": "Big chances created",
+    "dribbles_completed": "Dribbles completed", "tackles": "Tackles",
+    "interceptions": "Interceptions", "passes_completed": "Passes completed",
+    "pass_accuracy_pct": "Pass accuracy", "dribble_success_pct": "Dribble success",
+    "duels_won_pct": "Duels won", "save_percentage_pct": "Save percentage",
+    "goals_conceded_per_90": "Goals conceded", "clean_sheets": "Clean sheets",
+    "saves_per_90": "Saves"}
+RATING_TIERS = [("Best In Position", "#1 rated player in the position group"),
+                ("World-Class", "90+"), ("Elite", "80–89"), ("Above Average", "65–79"),
+                ("Average", "50–64"), ("Below Average", "under 50")]
+
+
+def rating_confidence(scope: str, minutes) -> dict | None:
+    """How much the engine trusts this rating: its own minutes shrink factor
+    minutes / (minutes + K) -- the share of the raw score that's kept."""
+    try:
+        m = float(minutes)
+    except (TypeError, ValueError):
+        return None
+    k = RATING_SHRINK_K.get(scope, 600)
+    f = m / (m + k)
+    level = "High" if f >= 0.75 else "Medium" if f >= 0.6 else "Low"
+    return {"level": level, "factor": round(f, 3),
+            "high_at": 3 * k, "medium_at": int(1.5 * k)}
+
+
 class SoccerDB:
     def __init__(self, db_path=None, read_only=True):
         path = db_path or DB_PATH
@@ -4224,6 +4260,52 @@ class SoccerDB:
             FROM s""", [pid]).fetchone() or (None, None, None)
         return radar, _split(row[0]), _split(row[1]), _split(row[2])
 
+    def web_rating_explain(self, name: str, season: str | None = None,
+                           scope: str = "league") -> dict:
+        """Breakdown of the profile's League/UCL rating: rank in the position
+        group, minutes confidence, and each stat's weight / value / percentile /
+        contribution, straight from the engine's own player_rating_explain rows."""
+        scope = "ucl" if scope == "ucl" else "league"
+        pid = self.find_player_id(name)
+        if pid is None:
+            return {"available": False}
+        season = season or ANALYSIS_SEASON
+        try:
+            r = self.con.execute("""
+                SELECT c.rating, c.classification, c.minutes, c.rank_in_group,
+                       c.position_group, c.raw_rating,
+                       (SELECT count(*) FROM player_ratings_combined g WHERE g.season = c.season
+                          AND g.scope = c.scope AND g.position_group = c.position_group)
+                FROM player_ratings_combined c
+                WHERE c.player_id = ? AND c.season = ? AND c.scope = ?""",
+                [pid, season, scope]).fetchone()
+            rows = self.con.execute("""
+                SELECT metric, per90, lower_better, weight, value, contrib, pct
+                FROM player_rating_explain WHERE player_id = ? AND season = ? AND scope = ?
+                ORDER BY weight DESC""", [pid, season, scope]).fetchall()
+        except duckdb.Error:                        # engine not re-run with the explain table yet
+            return {"available": False}
+        if not r or not rows:
+            return {"available": False}
+        rating, cls, mins, rank, grp, raw, n = r
+        return {
+            "available": True, "player": name, "season": season,
+            "season_label": _fmt_season(season), "scope": scope,
+            "rating": _i(rating), "classification": cls, "minutes": _i(mins),
+            "rank": _i(rank), "group_size": _i(n), "position_group": grp,
+            "group_label": POS_GROUP_LABEL.get(grp, grp),
+            "min_minutes": RATING_MIN_MIN[scope],
+            "confidence": rating_confidence(scope, mins),
+            "override": ({"computed": _i(raw)} if raw is not None and _i(raw) != _i(rating) else None),
+            "stats": [{"metric": m, "label": RATING_METRIC_LABEL.get(m, m), "per90": bool(p90),
+                       "lower_better": bool(lb), "weight": round(float(w) * 100),
+                       "value": None if v is None else round(float(v), 2),
+                       "pct": None if pc is None else round(float(pc)),
+                       "contrib": None if c is None else round(float(c), 3)}
+                      for m, p90, lb, w, v, c, pc in rows],
+            "tiers": [{"label": a, "range": b} for a, b in RATING_TIERS],
+        }
+
     def web_player(self, name: str, career_stat: str = "xa",
                    season: str | None = None) -> dict:
         prof = self.player_profile(name)
@@ -4255,12 +4337,26 @@ class SoccerDB:
         """, [pid, season]).fetchone()
         avg_rating = _r(t[10], 2) if t and t[10] is not None else None   # FotMob/SofaScore
         # League + UCL ratings (common-metric, comparable; see rate_combined.py)
-        cr = self.con.execute("""
-            SELECT scope, rating, classification, percentile, minutes
-            FROM player_ratings_combined WHERE player_id = ? AND season = ?
-        """, [pid, season]).df()
+        cr_sql = """
+            SELECT c.scope, c.rating, c.classification, c.percentile, c.minutes,
+                   CASE WHEN c.raw_rating IS NULL OR c.raw_rating = c.rating
+                        THEN c.rank_in_group END AS rank_in_group, c.position_group,
+                   (SELECT count(*) FROM player_ratings_combined g
+                    WHERE g.season = c.season AND g.scope = c.scope
+                      AND g.position_group = c.position_group) AS group_size
+            FROM player_ratings_combined c WHERE c.player_id = ? AND c.season = ?"""
+        try:
+            cr = self.con.execute(cr_sql, [pid, season]).df()
+        except duckdb.Error:          # table built before raw_rating existed (pre-refresh)
+            cr = self.con.execute(cr_sql.replace(
+                "CASE WHEN c.raw_rating IS NULL OR c.raw_rating = c.rating\n"
+                "                        THEN c.rank_in_group END", "c.rank_in_group"),
+                [pid, season]).df()
         ratings = {r.scope: {"rating": _i(r.rating), "classification": r.classification,
-                             "percentile": _i(r.percentile), "minutes": _i(r.minutes)}
+                             "percentile": _i(r.percentile), "minutes": _i(r.minutes),
+                             "rank": _i(r.rank_in_group), "group_size": _i(r.group_size),
+                             "position_group": r.position_group,
+                             "confidence": rating_confidence(r.scope, r.minutes)}
                    for r in cr.itertuples()}
         # World Cup rating, when the selected season is a WC year and the player
         # actually featured (same gauge treatment as League / UCL).
