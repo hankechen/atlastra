@@ -54,3 +54,4 @@ mobile/ios/App/App.xcodeproj/project.xcworkspace/xcuserdata/
 mobile/ios/App/App.xcworkspace/xcuserdata/
 mobile/*.keystore
 mobile/*.jks
+data/predictions.sqlite

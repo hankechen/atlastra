@@ -1350,27 +1350,116 @@ def match_api(path: str, q: dict) -> dict:
     if path == "/api/match/winprob":          # in-play 1X2 from score + clock
         return live_feed.win_probability(eid)
     if path == "/api/match/prediction":
-        d = live_feed.prediction(eid)
-        if d.get("available"):
-            d["score"] = live_feed.score_prediction(eid, d.get("consensus"))
-            # Blend in the independent results-only ML model where it applies. Skip
-            # knockout ties: _model() has already resolved their draw prob to exactly
-            # 0 (a knockout can't finish level), and the ML model -- which always
-            # gives a nonzero P(draw) -- would wrongly reintroduce one.
-            if d.get("source") == "fitted" and d["consensus"].get("draw", 0) > 0:
-                p_ml = _ml_match_prediction(eid)
-                if p_ml:
-                    c = d["consensus"]
-                    fh = (c["home"] / 100 + p_ml["H"]) / 2
-                    fd = (c["draw"] / 100 + p_ml["D"]) / 2
-                    fa = (c["away"] / 100 + p_ml["A"]) / 2
-                    home_pct, draw_pct = round(fh * 100), round(fd * 100)
-                    d["consensus"] = {"home": home_pct, "draw": draw_pct,
-                                      "away": 100 - home_pct - draw_pct}
-                    d["predicted"] = max(d["consensus"], key=d["consensus"].get)
-                    d["source"] = "fitted+ml"
-        return d
+        return _match_prediction(eid)[0]
     raise KeyError(path)
+
+
+def _match_prediction(eid: int, with_score: bool = True):
+    """(payload shown on the match page, engine H/D/A, ML H/D/A or None). The ONE
+    place the site's pre-match prediction is built -- the match page and the
+    prediction log both call it, so what gets graded is exactly what users saw."""
+    d = live_feed.prediction(eid)
+    tac = p_ml = None
+    if d.get("available"):
+        if with_score:
+            d["score"] = live_feed.score_prediction(eid, d.get("consensus"))
+        c0 = d["consensus"]
+        tac = (c0["home"] / 100, c0["draw"] / 100, c0["away"] / 100)
+        # Blend in the independent results-only ML model where it applies. Skip
+        # knockout ties: _model() has already resolved their draw prob to exactly
+        # 0 (a knockout can't finish level), and the ML model -- which always
+        # gives a nonzero P(draw) -- would wrongly reintroduce one.
+        if d.get("source") == "fitted" and c0.get("draw", 0) > 0:
+            p_ml = _ml_match_prediction(eid)
+            if p_ml:
+                fh = (tac[0] + p_ml["H"]) / 2
+                fd = (tac[1] + p_ml["D"]) / 2
+                home_pct, draw_pct = round(fh * 100), round(fd * 100)
+                d["consensus"] = {"home": home_pct, "draw": draw_pct,
+                                  "away": 100 - home_pct - draw_pct}
+                d["predicted"] = max(d["consensus"], key=d["consensus"].get)
+                d["source"] = "fitted+ml"
+    return d, tac, p_ml
+
+
+_ML_ELO: dict = {}
+
+
+def _ml_elo_and_version():
+    """The ML model's Elo table + a version tag (artifact mtime), loaded once per
+    artifact change -- logged with each prediction for an Elo-only baseline."""
+    from ml.train_match_outcome import ART
+    try:
+        mt = int(Path(ART).stat().st_mtime)
+    except OSError:
+        return {}, None
+    if _ML_ELO.get("mt") != mt:
+        from joblib import load
+        _ML_ELO.update(mt=mt, elo=load(ART).get("elo") or {},
+                       ver=datetime.utcfromtimestamp(mt).strftime("ml-%Y%m%d"))
+    return _ML_ELO["elo"], _ML_ELO["ver"]
+
+
+def _prediction_logger():
+    """Step 0 of model evaluation: log every upcoming fixture's prediction once,
+    inside its last 3 hours before kickoff, then grade it after full time
+    (webapp/prediction_log.py). Every 15 min, so each fixture gets ~12 chances."""
+    from webapp import prediction_log as plog
+    EVERY = int(os.environ.get("ATLASTRA_PREDLOG_EVERY", "900"))
+    time.sleep(int(os.environ.get("ATLASTRA_PREDLOG_DELAY", "90")))
+    while True:
+        try:
+            now = int(time.time())
+            with SoccerDB(read_only=DB_READ_ONLY) as db:
+                up = db.con.execute(
+                    "SELECT event_id, tournament_name, tournament_group, home_team, away_team, "
+                    "home_team_id, away_team_id, start_timestamp FROM live_matches "
+                    "WHERE status_type = 'notstarted' AND start_timestamp > ? AND start_timestamp <= ?",
+                    [now, now + plog.LOG_WINDOW_S]).fetchall()
+                fin = {r[0]: r[1:] for r in db.con.execute(
+                    "SELECT event_id, home_score, away_score, home_pens, away_pens FROM live_matches "
+                    "WHERE status_type = 'finished' AND home_score IS NOT NULL").fetchall()}
+                tmap = dict(db.con.execute("SELECT fotmob_team_id, team_id FROM team_logos "
+                                           "WHERE team_id IS NOT NULL").fetchall())
+            have = plog.logged_ids([r[0] for r in up])
+            elo, ver = _ml_elo_and_version()
+            n_new = 0
+            for eid, comp, grp, home, away, hid, aid, ko in up:
+                if eid in have:
+                    continue
+                d, tac, ml = _match_prediction(int(eid), with_score=False)
+                if not d.get("available") or not d.get("consensus"):
+                    continue
+                c = d["consensus"]
+                h_t, a_t = tmap.get(hid), tmap.get(aid)
+                n_new += plog.log_prediction({
+                    "match_id": int(eid), "competition": comp, "comp_group": grp,
+                    "home": home, "away": away, "home_fotmob_id": hid, "away_fotmob_id": aid,
+                    "kickoff_ts": int(ko), "source": d.get("source"),
+                    "knockout": int(c.get("draw", 0) == 0),
+                    "p_home": c["home"] / 100, "p_draw": c["draw"] / 100, "p_away": c["away"] / 100,
+                    "tac_home": tac[0] if tac else None, "tac_draw": tac[1] if tac else None,
+                    "tac_away": tac[2] if tac else None,
+                    "ml_home": ml["H"] if ml else None, "ml_draw": ml["D"] if ml else None,
+                    "ml_away": ml["A"] if ml else None,
+                    "h_elo": elo.get(h_t) if h_t else None, "a_elo": elo.get(a_t) if a_t else None,
+                    "model_version": ver,
+                })
+            n_graded = 0
+            for mid in plog.ungraded(now):
+                r = fin.get(mid)
+                if r is None:                      # aged out of the live window: ask FotMob
+                    h = live_feed.header(mid)
+                    if h.get("available") and h.get("status") == "finished" and h.get("home_score") is not None:
+                        r = (h["home_score"], h["away_score"], None, None)
+                if r is not None:
+                    plog.grade(mid, int(r[0]), int(r[1]), r[2], r[3])
+                    n_graded += 1
+            if n_new or n_graded:
+                print(f"prediction log: +{n_new} logged, +{n_graded} graded", flush=True)
+        except Exception as e:                     # noqa: BLE001
+            print(f"prediction logger: {type(e).__name__}: {str(e)[:160]}", flush=True)
+        time.sleep(EVERY)
 
 
 def _fixture_preview(eid: int, d) -> dict:
@@ -1575,6 +1664,9 @@ def api(path: str, q: dict) -> dict | list:
             return d.web_ucl_seasons()
         if path == "/api/ucl_table":
             return _ucl_table(d)
+        if path == "/api/predictions/summary":
+            from webapp import prediction_log
+            return prediction_log.summary()
         if path == "/api/ucl":
             return d.web_ucl_competition(_season(q))
         if path == "/api/ucl_leaders":
@@ -2631,6 +2723,8 @@ if __name__ == "__main__":
         print("player stats refresher: on (FotMob, per-player season totals)")
         threading.Thread(target=_ucl_stats_refresher, daemon=True).start()
         threading.Thread(target=_team_matches_refresher, daemon=True).start()
+        threading.Thread(target=_prediction_logger, daemon=True).start()
+        print("prediction logger: on (pre-kickoff predictions -> data/predictions.sqlite)")
         print("team matches refresher: on (FotMob, current-season results + xG, 6h)")
         print("UCL stats refresher: on (FotMob, current-season player stats, daily)")
         threading.Thread(target=_season_sim_refresher, daemon=True).start()
