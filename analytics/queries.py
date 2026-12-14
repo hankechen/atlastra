@@ -4273,7 +4273,7 @@ class SoccerDB:
         try:
             r = self.con.execute("""
                 SELECT c.rating, c.classification, c.minutes, c.rank_in_group,
-                       c.position_group, c.raw_rating,
+                       c.position_group, c.raw_rating, c.season_factor,
                        (SELECT count(*) FROM player_ratings_combined g WHERE g.season = c.season
                           AND g.scope = c.scope AND g.position_group = c.position_group)
                 FROM player_ratings_combined c
@@ -4287,7 +4287,7 @@ class SoccerDB:
             return {"available": False}
         if not r or not rows:
             return {"available": False}
-        rating, cls, mins, rank, grp, raw, n = r
+        rating, cls, mins, rank, grp, raw, sf, n = r
         return {
             "available": True, "player": name, "season": season,
             "season_label": _fmt_season(season), "scope": scope,
@@ -4296,6 +4296,7 @@ class SoccerDB:
             "group_label": POS_GROUP_LABEL.get(grp, grp),
             "min_minutes": RATING_MIN_MIN[scope],
             "confidence": rating_confidence(scope, mins),
+            "season_factor": None if sf is None or sf >= 0.999 else round(float(sf), 2),
             "override": ({"computed": _i(raw)} if raw is not None and _i(raw) != _i(rating) else None),
             "stats": [{"metric": m, "label": RATING_METRIC_LABEL.get(m, m), "per90": bool(p90),
                        "lower_better": bool(lb), "weight": round(float(w) * 100),

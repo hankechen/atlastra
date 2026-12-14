@@ -42,6 +42,25 @@ except ModuleNotFoundError:  # pragma: no cover
 # scope -> (shrinkage K, minimum minutes)
 SCOPES = {"league": (600, 600), "ucl": (300, 270)}
 
+# Partial-season compression. Each player's composite is shrunk by
+# minutes/(minutes+K), but the group is then re-standardised against ITSELF --
+# so when everyone is shrunk alike (half a season in), the re-standardisation
+# cancels the shrinkage and a December pool gets exactly the full-season spread
+# (2026/27 in Dec: avg 981 league min vs ~1,800, same SD 12.1, same 85+ share).
+# Fix: scale the spread by the pool's mean shrink relative to a full season's.
+# FULL_SEASON_SHRINK sits just under the LOWEST outfield pool mean of any completed
+# season (league 1415-2526: 0.718-0.728, COVID 19/20 lowest at 0.7177; UCL:
+# 0.616-0.649), so every completed season keeps factor 1 exactly and only a season
+# still in progress is compressed -- the factor climbs back to 1 as minutes build.
+FULL_SEASON_SHRINK = {"league": 0.715, "ucl": 0.61}
+
+
+def _season_factor(scope: str, minutes, K: int) -> float:
+    m = pd.to_numeric(minutes, errors="coerce").fillna(0)
+    if not len(m):
+        return 1.0
+    return float(min(1.0, (m / (m + K)).mean() / FULL_SEASON_SHRINK[scope]))
+
 # canonical metric -> (per_90?, invert?)
 METRICS = {
     "goals": (True, False), "assists": (True, False), "xg": (True, False),
@@ -270,7 +289,8 @@ def _gk_ucl_df(con, season: str, min_min: int) -> pd.DataFrame:
 
 
 def _rate_group(g: pd.DataFrame, group_label: str, weights: dict,
-                metrics: dict, K: int, gain: float = 1.0) -> pd.DataFrame:
+                metrics: dict, K: int, gain: float = 1.0,
+                season_factor: float = 1.0) -> pd.DataFrame:
     """Returns (ratings, explain): `explain` is the per-player, per-metric breakdown
     of the SAME computation (weight, value, signed z, weighted contribution, rank
     within the group) -- what the profile's "How this rating works" panel shows,
@@ -302,13 +322,13 @@ def _rate_group(g: pd.DataFrame, group_label: str, weights: dict,
     C_adj = shrink * C
     mu, sigma = C_adj.mean(), C_adj.std(ddof=0)
     # per-position gain scales the spread (calibration); soft-knee curve maps to 1-99
-    S = ((C_adj - mu) / sigma if sigma else C_adj * 0) * gain
+    S = ((C_adj - mu) / sigma if sigma else C_adj * 0) * gain * season_factor
     rating = pd.Series(_curve(S.values), index=g.index)
     out = pd.DataFrame({
         "player_id": g["player_id"].values, "player": g["player_name"].values,
         "position_group": group_label, "minutes": mins.astype(int).values,
         "rating": rating.astype(int).values, "composite_adj": C_adj.round(4).values,
-        "shrink": shrink.round(3).values,
+        "shrink": shrink.round(3).values, "season_factor": round(season_factor, 3),
     # ties on the rounded rating break on the unrounded score, then id -- was an
     # unstable sort on rating alone, so WHICH tied player was rank 1 (and so got
     # "Best In Position") could change between identical runs
@@ -396,9 +416,10 @@ def _rate_one_season(con, season: str) -> pd.DataFrame:
     for scope, (K, min_min) in SCOPES.items():
         s = df[(df["scope"] == scope) & (pd.to_numeric(df["minutes"]) >= min_min)
                & df["position_group"].isin(WEIGHTS.keys())]
+        sf = _season_factor(scope, s["minutes"], K)       # outfield pool; GKs share it
         for grp, g in s.groupby("position_group"):
             w = SCOPE_WEIGHTS.get(scope, {}).get(grp, WEIGHTS[grp])
-            r, e = _rate_group(g, grp, w, METRICS, K, gain.get(grp, 1.0))
+            r, e = _rate_group(g, grp, w, METRICS, K, gain.get(grp, 1.0), sf)
             r["scope"] = scope
             frames.append(r)
             if not e.empty:
@@ -412,7 +433,7 @@ def _rate_one_season(con, season: str) -> pd.DataFrame:
                 "SELECT player_id, player_name FROM players").fetchall())
             gk = gk.copy()
             gk["player_name"] = [names.get(int(p)) for p in gk["player_id"]]
-            r, e = _rate_group(gk, "GK", GK_WEIGHTS, GK_METRICS, K, gain["GK"])
+            r, e = _rate_group(gk, "GK", GK_WEIGHTS, GK_METRICS, K, gain["GK"], sf)
             r["scope"] = scope
             frames.append(r)
             if not e.empty:
@@ -457,7 +478,7 @@ def rate_combined(season: str = FOCUS_SEASON, all_seasons: bool = True) -> None:
     con.execute("""CREATE TABLE player_ratings_combined AS SELECT
         player_id, season, scope, position_group, minutes, rating,
         rank_in_group, percentile, classification,
-        raw_rating, shrink, group_size FROM out""")
+        raw_rating, shrink, group_size, season_factor FROM out""")
     con.execute("DROP TABLE IF EXISTS player_rating_explain")
     con.execute("""CREATE TABLE player_rating_explain AS SELECT
         player_id, season, scope, position_group, metric, per90, lower_better,
