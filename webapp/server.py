@@ -1680,6 +1680,14 @@ def api(path: str, q: dict) -> dict | list:
             return d.web_worldcup(q.get("season", ["2026"])[0])
         if path == "/api/wc_leaders":
             return d.web_wc_leaders(q.get("season", ["2026"])[0])
+        if path == "/api/recruit":
+            g = lambda k, dflt="": (q.get(k, [dflt])[0] or dflt)
+            num = lambda k, dflt=0: float(g(k, str(dflt)) or dflt)
+            return d.web_recruit(pos=g("pos", "ST"), role=g("role") or None,
+                                 max_age=int(num("max_age")), budget_m=num("budget"),
+                                 min_minutes=int(num("min_minutes", 900)),
+                                 league=g("league") or None, preset=g("preset", "balanced"),
+                                 limit=min(int(num("limit", 15)), 40))
         if path == "/api/players/find":
             g = lambda k, dflt="": (q.get(k, [dflt])[0] or dflt)
             num = lambda k: float(g(k, "0") or 0)
@@ -2549,6 +2557,24 @@ def _team_matches_refresher():
         time.sleep(EVERY)
 
 
+def _player_value_refresher():
+    """SciSports market value + range + contract end for every rated player
+    (pipeline/load_player_value_fotmob) -- the recruitment shortlist's value input.
+    Incremental (re-fetches rows older than 12 days), so after the first run each
+    daily pass touches ~1/12 of the pool. Same in-process writer pattern."""
+    import time
+    from pipeline import load_player_value_fotmob as pv
+    EVERY = int(os.environ.get("ATLASTRA_PLAYER_VALUE_EVERY", str(24 * 3600)))
+    time.sleep(int(os.environ.get("ATLASTRA_PLAYER_VALUE_DELAY", "900")))
+    while True:
+        try:
+            with _FOTMOB_LOCK:
+                pv.refresh()
+        except Exception as e:                         # noqa: BLE001
+            print(f"player value refresher: {type(e).__name__}: {str(e)[:120]}", flush=True)
+        time.sleep(EVERY)
+
+
 def _ucl_stats_refresher():
     """Rebuild the current UCL season's player stats (ucl_player_stats, data_source
     'fotmob' rows only) on a loop. See pipeline/load_ucl_fotmob.py -- previously this
@@ -2736,6 +2762,7 @@ if __name__ == "__main__":
         threading.Thread(target=_ucl_stats_refresher, daemon=True).start()
         threading.Thread(target=_team_matches_refresher, daemon=True).start()
         threading.Thread(target=_prediction_logger, daemon=True).start()
+        threading.Thread(target=_player_value_refresher, daemon=True).start()
         print("prediction logger: on (pre-kickoff predictions -> data/predictions.sqlite)")
         print("team matches refresher: on (FotMob, current-season results + xG, 6h)")
         print("UCL stats refresher: on (FotMob, current-season player stats, daily)")

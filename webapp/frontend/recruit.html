@@ -1,0 +1,43 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Recruitment Shortlist | Atlastra</title>
+<meta name="description" content="Build a ranked transfer shortlist for any position: rating, role fit, value for money and age, with valuation ranges and contract dates.">
+<link rel="icon" type="image/svg+xml" href="/favicon.svg">
+<link rel="manifest" href="/manifest.webmanifest">
+<meta name="theme-color" content="#0e1220">
+<link rel="apple-touch-icon" href="/icons/apple-touch-icon.png">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="Atlastra">
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="/css/styles.css?v=102">
+</head>
+<body>
+<div class="app">
+  <aside class="sidebar" id="sidebar"></aside>
+  <main class="main">
+    <div class="topbar">
+      <div class="search"><span>⌕</span><input id="searchBox" placeholder="Search players or teams…"><span class="kbd">/</span></div>
+      <div class="tb-icons"><span class="badge" data-n="3">🔔</span><div class="avatar"></div></div>
+    </div>
+
+    <div class="page-head">
+      <div><h2>Recruitment Shortlist</h2><p>Pick a position, the role you need and a budget. Players are ranked on rating, role fit, value for money and age, and every part of the score is shown.</p></div>
+    </div>
+    <div id="subtabs" class="subtabs"></div>
+
+    <section class="card">
+      <div class="rc-form" id="rcForm"></div>
+    </section>
+    <div class="rc-meta" id="rcMeta"></div>
+    <div id="rcList"></div>
+    <p class="rc-foot" id="rcFoot"></p>
+  </main>
+</div>
+<script src="/js/api.js?v=37"></script>
+<script src="/js/recruit.js?v=1"></script>
+</body>
+</html>

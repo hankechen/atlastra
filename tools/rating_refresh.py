@@ -85,6 +85,13 @@ STEPS = [
                                        # see [[player-total-stats-fotmob]]); INSERT OR REPLACE by PK,
                                        # never wiped by a later pipeline.load since that only ever
                                        # touches seasons present in the scraped Understat parquet.
+    ["pipeline.scrape_enrich", "--current"],  # live-season tackles/interceptions/passes/
+                                       # dribbles/big chances from FotMob's CDN -- Understat has none,
+                                       # and without this every 2026/27 rating was built from attacking
+                                       # stats only (defensive/passing metrics were NULL for all 903).
+    ["pipeline.scrape_duels"],        # live-season duels (playerData.firstSeasonStats), resumable
+    ["pipeline.load_enrich"],         # -> player_enrichment; season-scoped replace (prod has no raw
+                                       # history files, so it must not touch older seasons)
     ["pipeline.load_team_matches_fotmob"],  # current-season team results + xG (Understat has
                                        # none); re-applies official league positions that
                                        # pipeline.load's build_standings recomputes by points

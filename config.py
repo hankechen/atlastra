@@ -41,6 +41,9 @@ ALL_SEASONS = [
 # FotMob advanced-stat enrichment is only attempted from 2020/21 on (earlier
 # seasons predate full Opta coverage on FotMob). Codes: "2021" == 2020/21.
 ENRICH_SEASONS = ["2021", "2122", "2223", "2324", "2425", "2526"]
+# the live season too (Understat has none, so its defensive/passing stats --
+# tackles, interceptions, passes, duels -- come ONLY from here); appended below
+# once DATAMB_SEASON is defined.
 
 # Per-player duels come from playerData.firstSeasonStats, which only exposes the
 # player's *current* season -- so duels are limited to the current season.
@@ -110,6 +113,8 @@ DATAMB_POSITIONS = {
 # manual-maintenance pattern as webapp/server.py's _UCL_SEASON) -- no "current
 # season" API endpoint found on datamb worth resolving this dynamically against.
 DATAMB_SEASON = "2627"
+if DATAMB_SEASON not in ENRICH_SEASONS:
+    ENRICH_SEASONS.append(DATAMB_SEASON)
 DATAMB_SEASONS = [DATAMB_SEASON]
 
 # Season the PRIMARY engine's display tables (player_ratings_v2 / player_profile_metrics /

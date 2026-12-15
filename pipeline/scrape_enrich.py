@@ -154,4 +154,10 @@ def scrape(seasons=None) -> None:
 
 
 if __name__ == "__main__":
-    scrape()
+    # --current: only the live season (what the biweekly refresh needs; the
+    # historical seasons are fixed and don't need re-pulling every two weeks)
+    if "--current" in sys.argv:
+        from config import DATAMB_SEASON
+        scrape([DATAMB_SEASON])
+    else:
+        scrape()

@@ -172,7 +172,11 @@ def load_enrich() -> None:
             rows.append(_mkrow(r, player_id, league_key, season, score))
         unmatched += len(leftover) - len(claimed)
 
-    con.execute("DELETE FROM player_enrichment WHERE source='fotmob'")
+    # only replace the seasons we actually have files for: prod carries no raw
+    # FotMob history, so an unscoped DELETE there would wipe 2020/21-2025/26
+    seasons = sorted(fot["season"].dropna().unique().tolist())
+    con.execute(f"DELETE FROM player_enrichment WHERE source='fotmob' AND season IN "
+                f"({','.join('?' * len(seasons))})", seasons)
     if rows:
         cols = "player_id, league_key, season, fotmob_player_id, match_confidence, " + ", ".join(ENRICH_COLS)
         ph = ",".join(["?"] * (5 + len(ENRICH_COLS)))

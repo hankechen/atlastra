@@ -21,13 +21,18 @@ import warnings
 import pandas as pd
 
 try:
-    from config import RAW_DIR, FOCUS_SEASON
+    from config import RAW_DIR, DATAMB_SEASON
     from pipeline.fotmob_auth import FotmobAuth
+    FOCUS_SEASON = DATAMB_SEASON
 except ModuleNotFoundError:  # pragma: no cover
     from pathlib import Path
     sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
-    from config import RAW_DIR, FOCUS_SEASON
+    from config import RAW_DIR, DATAMB_SEASON
     from pipeline.fotmob_auth import FotmobAuth
+
+# firstSeasonStats is the player's CURRENT domestic season, so duels can only be
+# collected for the live season (was FOCUS_SEASON = 2025/26 while that was live).
+FOCUS_SEASON = DATAMB_SEASON
 
 warnings.filterwarnings("ignore")
 

@@ -70,6 +70,9 @@ PAGE_META = {
         "closest stylistic matches.", False),
     "scout.html": ("Scouting Explorer",
         "Filter and shortlist players by role fit, stats and market value.", False),
+    "recruit.html": ("Recruitment Shortlist",
+        "Build a ranked transfer shortlist for any position: rating, role fit, value "
+        "for money and age, with valuation ranges and contract dates.", False),
     "worldcup.html": ("World Cup Hub",
         "World Cup fixtures, results, bracket, standings and player ratings.", False),
     "ucl.html": ("Champions League Hub",
@@ -245,7 +248,7 @@ def sitemap_xml() -> bytes:
     lm = c["lastmod"]
     urls = [_url("/", lm, "1.0")]
     for page in ("players.html", "teams.html", "search.html", "leaders.html",
-                 "rankings.html", "archetypes.html", "compare.html", "scout.html",
+                 "rankings.html", "archetypes.html", "compare.html", "scout.html", "recruit.html",
                  "worldcup.html", "ucl.html", "live.html", "bestxi.html",
                  "trajectory.html", "squadplan.html", "styles.html", "daily.html",
                  "mystery.html", "guess.html", "higherlower.html", "draft.html",

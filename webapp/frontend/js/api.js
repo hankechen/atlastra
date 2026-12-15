@@ -623,6 +623,7 @@ const NAV_MAIN = [
   ['Players', 'players', '/players.html', null, [
     ['Compare', 'compare', '/compare.html'],
     ['Scout', 'scout', '/scout.html'],
+    ['Shortlist', 'target', '/recruit.html'],
     ['Archetypes', 'archetypes', '/archetypes.html'],
   ]],
   ['Teams', 'teams', '/teams.html', null, [
@@ -666,7 +667,8 @@ const NAV_GAMES = [
 // activeKey matches the value a page passes to renderSidebar().
 const TAB_GROUPS = [
   [['Directory', '/players.html', 'Players'], ['Compare', '/compare.html', 'Compare'],
-   ['Scout', '/scout.html', 'Scout'], ['Archetypes', '/archetypes.html', 'Archetypes']],
+   ['Scout', '/scout.html', 'Scout'], ['Shortlist', '/recruit.html', 'Shortlist'],
+   ['Archetypes', '/archetypes.html', 'Archetypes']],
   [['Standings', '/teams.html', 'Teams'], ['Team Styles', '/styles.html', 'Team Styles']],
 ];
 

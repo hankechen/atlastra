@@ -318,6 +318,11 @@ RATING_TIERS = [("Best In Position", "#1 rated player in the position group"),
                 ("Average", "50–64"), ("Below Average", "under 50")]
 
 
+def _ord(n: int) -> str:
+    n = int(n)
+    return f"{n}{'th' if 11 <= n % 100 <= 13 else {1: 'st', 2: 'nd', 3: 'rd'}.get(n % 10, 'th')}"
+
+
 def rating_confidence(scope: str, minutes) -> dict | None:
     """How much the engine trusts this rating: its own minutes shrink factor
     minutes / (minutes + K) -- the share of the raw score that's kept."""
@@ -2634,7 +2639,7 @@ class SoccerDB:
             SELECT r.player_id, pl.player_name AS player, v.team, t.league_key,
                    r.position_group, f.detailed_position, r.rating, r.classification,
                    r.minutes, r.rank_in_group, COALESCE(date_sub('year', TRY_CAST(b.date_of_birth AS DATE), current_date), b.fotmob_age) AS age, b.nationality,
-                   mv.mv AS market_value_eur, a.archetype AS role, a.fit AS role_fit,
+                   a.archetype AS role, a.fit AS role_fit,
                    v.goals, v.assists, pe.fpid
             FROM player_ratings_combined r
             JOIN players pl ON pl.player_id = r.player_id
@@ -2642,15 +2647,14 @@ class SoccerDB:
             LEFT JOIN teams t ON t.team_name = v.team
             LEFT JOIN v_player_profile_full f ON f.player_id = r.player_id
             LEFT JOIN player_bio b ON b.player_id = r.player_id
-            LEFT JOIN (SELECT player_id, arg_max(market_value_eur, season) AS mv
-                       FROM player_market_value WHERE market_value_eur IS NOT NULL
-                       GROUP BY player_id) mv ON mv.player_id = r.player_id
             LEFT JOIN player_archetypes a ON a.player_id = r.player_id
             LEFT JOIN (SELECT player_id, max(fotmob_player_id) AS fpid FROM player_enrichment
                        WHERE fotmob_player_id IS NOT NULL GROUP BY player_id) pe
                    ON pe.player_id = r.player_id
             WHERE r.scope = 'league' AND r.season = ?""", [season]).df()
         df = df.drop_duplicates("player_id")
+        vf = self._value_frame()[["player_id", "value_eur", "lower_eur", "upper_eur", "value_source"]]
+        df = df.merge(vf.rename(columns={"value_eur": "market_value_eur"}), on="player_id", how="left")
         pool = len(df)
         groups = self.PLAYER_GROUPS.get(group) if group and group != "all" else None
         if groups:
@@ -2687,6 +2691,8 @@ class SoccerDB:
             "confidence": rating_confidence("league", r.minutes),
             "minutes": _i(r.minutes), "age": _i(r.age),
             "market_value_eur": None if pd.isna(r.market_value_eur) else float(r.market_value_eur),
+            "value_range": None if pd.isna(r.lower_eur) else [float(r.lower_eur), float(r.upper_eur)],
+            "value_source": None if pd.isna(r.market_value_eur) else r.value_source,
             "goals": _i(r.goals), "assists": _i(r.assists),
             "photo": self.player_photo(None if pd.isna(r.fpid) else r.fpid),
             "team_logo": self.team_logo(r.team)} for r in df.head(limit).itertuples()]
@@ -2694,6 +2700,194 @@ class SoccerDB:
                 "total": total, "hidden_unvalued": hidden_unvalued, "roles": roles,
                 "leagues": [{"key": k, "label": v.split("-", 1)[1]} for k, v in self.FIND_LEAGUES.items()],
                 "players": players}
+
+    # ---- recruitment shortlist (Phase 2.2) ----------------------------------- #
+    RECRUIT_PRESETS = {
+        "balanced": {"quality": .40, "fit": .25, "value": .20, "age": .15},
+        "win_now":  {"quality": .60, "fit": .25, "value": .10, "age": .05},
+        "develop":  {"quality": .25, "fit": .20, "value": .20, "age": .35},
+    }
+    RECRUIT_PRESET_LABEL = {"balanced": "Balanced", "win_now": "Win now",
+                            "develop": "Develop & resell"}
+
+    def _value_frame(self):
+        """player_id -> (value, lower, upper, source, contract_end): SciSports via
+        FotMob (every rated player, with a range) else Transfermarkt (top ~100
+        per league, point value only)."""
+        has_bd = self._table_exists("player_value_fotmob") and self.con.execute(
+            "SELECT count(*) FROM information_schema.columns WHERE table_name="
+            "'player_value_fotmob' AND column_name='birth_date'").fetchone()[0]
+        fm = (self.con.execute(f"""SELECT player_id, value_eur, lower_eur, upper_eur,
+                                         contract_end, value_date
+                                         {', birth_date' if has_bd else ''} FROM player_value_fotmob
+                                  WHERE value_eur IS NOT NULL""").df()
+              if self._table_exists("player_value_fotmob") else pd.DataFrame(
+                  columns=["player_id", "value_eur", "lower_eur", "upper_eur",
+                           "contract_end", "value_date"]))
+        fm["value_source"] = "SciSports"
+        tm = self.con.execute("""SELECT player_id, arg_max(market_value_eur, season) AS value_eur
+                                 FROM player_market_value WHERE market_value_eur IS NOT NULL
+                                 GROUP BY player_id""").df()
+        tm = tm[~tm.player_id.isin(fm.player_id)]
+        tm["value_source"] = "Transfermarkt"
+        return pd.concat([fm, tm], ignore_index=True)
+
+    def web_recruit(self, pos: str, role: str | None = None, max_age: int = 0,
+                    budget_m: float = 0, min_minutes: int = 900, league: str | None = None,
+                    preset: str = "balanced", limit: int = 15) -> dict:
+        """Ranked shortlist for one position. Score = weighted mix of four 0-100
+        components, every one shown to the user:
+          quality = League-rating percentile within the position this season
+          fit     = mean percentile on the target role's signature metrics
+                    (the archetype engine's own fit % definition)
+          value   = how far the rating beats what players at that price usually
+                    rate (OLS of rating on log value within the position), as a
+                    percentile -- "value for money", not cheapness
+          age     = 100 at 21 or younger, falling linearly to 0 at 33
+        Budget uses the valuation RANGE: a player whose estimate is above budget
+        but whose lower bound is within it is kept and flagged a stretch."""
+        from analytics.archetype_defs import ARCHETYPES
+        season = self._rating_season("league")
+        w = dict(self.RECRUIT_PRESETS.get(preset, self.RECRUIT_PRESETS["balanced"]))
+        if pos not in ARCHETYPES:
+            return {"available": False, "error": "unknown position"}
+        roles = [a["name"] for a in ARCHETYPES[pos]]
+        role = role if role in roles else None
+        if not role:                                   # no target role: fit weight -> quality
+            w["quality"] += w.pop("fit"); w["fit"] = 0.0
+        df = self.con.execute("""
+            SELECT r.player_id, pl.player_name AS player, v.team, t.league_key, r.rating,
+                   r.classification, r.minutes, r.position_group,
+                   COALESCE(date_sub('year', TRY_CAST(b.date_of_birth AS DATE), current_date),
+                            b.fotmob_age) AS age,
+                   a.archetype, pe.fpid
+            FROM player_ratings_combined r
+            JOIN players pl ON pl.player_id = r.player_id
+            LEFT JOIN v_player_season_stats v ON v.player_id = r.player_id AND v.season = r.season
+            LEFT JOIN teams t ON t.team_name = v.team
+            LEFT JOIN player_bio b ON b.player_id = r.player_id
+            LEFT JOIN player_archetypes a ON a.player_id = r.player_id
+            LEFT JOIN (SELECT player_id, max(fotmob_player_id) AS fpid FROM player_enrichment
+                       WHERE fotmob_player_id IS NOT NULL GROUP BY player_id) pe
+                   ON pe.player_id = r.player_id
+            WHERE r.scope = 'league' AND r.season = ? AND r.position_group = ?""",
+            [season, pos]).df().drop_duplicates("player_id")
+        vf = self._value_frame()
+        df = df.merge(vf.drop(columns=["birth_date"], errors="ignore"), on="player_id", how="left")
+        if "birth_date" in vf:                         # FotMob DOB for players missing from player_bio
+            bd = pd.to_datetime(vf.set_index("player_id")["birth_date"], errors="coerce")
+            fill = df.player_id.map(lambda p: bd.get(p))
+            yrs = ((pd.Timestamp.now() - pd.to_datetime(fill)).dt.days / 365.25).apply(
+                lambda v: int(v) if pd.notna(v) else np.nan)
+            df["age"] = df.age.fillna(yrs)
+        # components computed over the WHOLE position pool, before user filters,
+        # so a player's score doesn't depend on who else the filters left in
+        df["c_quality"] = df.rating.rank(pct=True) * 100
+        vv = df.value_eur.where(df.value_eur > 0)
+        ok = vv.notna() & df.rating.notna()
+        df["c_value"] = np.nan
+        df["value_resid"] = np.nan
+        if ok.sum() >= 10:
+            x = np.log(vv[ok] / 1e6)
+            slope, icpt = np.polyfit(x, df.rating[ok], 1)
+            df.loc[ok, "value_resid"] = df.rating[ok] - (icpt + slope * x)
+            df.loc[ok, "c_value"] = df.loc[ok, "value_resid"].rank(pct=True) * 100
+        df["c_age"] = ((33 - df.age.clip(21, 33)) / 12 * 100).where(df.age.notna())
+        df["c_fit"] = np.nan
+        if role:
+            high = next(a["high"] for a in ARCHETYPES[pos] if a["name"] == role)
+            rad = self.con.execute(
+                f"SELECT player_id, avg(percentile) FROM "
+                f"{'player_profile_metrics' if pos == 'GK' else 'player_radar_metrics'} "
+                f"WHERE metric_label IN ({','.join('?' * len(high))}) GROUP BY player_id",
+                high).fetchall()
+            fit = {int(p): float(v) for p, v in rad if p is not None and v is not None}
+            df["c_fit"] = df.player_id.map(lambda p: fit.get(int(p)))
+        # filters
+        n_pool = len(df)
+        if min_minutes:
+            df = df[df.minutes >= min_minutes]
+        if max_age:
+            df = df[df.age.notna() & (df.age <= max_age)]
+        if league and league in self.FIND_LEAGUES:
+            df = df[df.league_key == self.FIND_LEAGUES[league]]
+        df["stretch"] = False
+        if budget_m:
+            b = budget_m * 1e6
+            low = df.lower_eur.fillna(df.value_eur)
+            df = df[df.value_eur.notna() & (low <= b)]
+            df["stretch"] = df.value_eur > b
+        if role:
+            df = df[df.c_fit.notna()]
+        comp = ["quality", "fit", "value", "age"]
+        tot = sum(w[k] for k in comp if w[k])
+        def score(r):
+            # a missing component counts as neutral (50): renormalising over the
+            # parts we have would let a gap (no age, no valuation) inflate a score
+            return sum(w[k] * (r[f"c_{k}"] if pd.notna(r[f"c_{k}"]) else 50.0)
+                       for k in comp if w[k]) / tot
+        df["score"] = df.apply(score, axis=1)
+        df = df.sort_values(["score", "rating"], ascending=False).head(limit)
+        lk2short = {v: k for k, v in self.FIND_LEAGUES.items()}
+        out = []
+        for r in df.itertuples():
+            rep = self._recruit_report(r, season, role, budget_m)
+            out.append({
+                "player": r.player, "team": r.team, "league": lk2short.get(r.league_key),
+                "age": _i(r.age), "minutes": _i(r.minutes), "rating": _i(r.rating),
+                "classification": r.classification, "archetype": r.archetype,
+                "confidence": rating_confidence("league", r.minutes),
+                "score": None if r.score is None else round(r.score),
+                "parts": {k: (None if pd.isna(getattr(r, f"c_{k}")) else round(getattr(r, f"c_{k}")))
+                          for k in comp if w[k]},
+                "value": None if pd.isna(r.value_eur) else {
+                    "eur": float(r.value_eur), "source": r.value_source,
+                    "lower": None if pd.isna(r.lower_eur) else float(r.lower_eur),
+                    "upper": None if pd.isna(r.upper_eur) else float(r.upper_eur),
+                    "as_of": None if pd.isna(r.value_date) else r.value_date},
+                "value_resid": None if pd.isna(r.value_resid) else round(float(r.value_resid), 1),
+                "stretch": bool(r.stretch),
+                "contract_end": None if pd.isna(r.contract_end) else r.contract_end,
+                "photo": self.player_photo(None if pd.isna(r.fpid) else r.fpid),
+                "team_logo": self.team_logo(r.team), "report": rep})
+        return {"available": True, "season": season, "season_label": _fmt_season(season),
+                "pos": pos, "pos_label": POS_GROUP_LABEL.get(pos, pos), "role": role,
+                "roles": roles, "preset": preset if preset in self.RECRUIT_PRESETS else "balanced",
+                "presets": [{"key": k, "label": v} for k, v in self.RECRUIT_PRESET_LABEL.items()],
+                "weights": {k: round(v / tot * 100) for k, v in w.items() if v},
+                "pool": n_pool, "matched": int(len(out)), "players": out}
+
+    def _recruit_report(self, r, season, role, budget_m) -> dict:
+        """Deterministic scouting note from the rating's own breakdown -- no LLM."""
+        ex = self.con.execute("""SELECT metric, weight, pct FROM player_rating_explain
+                                 WHERE player_id = ? AND season = ? AND scope = 'league'""",
+                              [r.player_id, season]).fetchall() if self._table_exists(
+                                  "player_rating_explain") else []
+        lab = lambda m: RATING_METRIC_LABEL.get(m, m)
+        # position-relevant stats only (weight >= 8% in this position's rating)
+        rel = [e for e in ex if e[2] is not None and e[1] >= .08]
+        strengths = [f"{lab(m)} ({_ord(round(p))} pct)" for m, wt, p in
+                     sorted([e for e in rel if e[2] >= 70], key=lambda e: -e[2])[:3]]
+        concerns = [f"{lab(m)} ({_ord(round(p))} pct)" for m, wt, p in
+                    sorted([e for e in rel if e[2] <= 35], key=lambda e: e[2])[:2]]
+        risks = []
+        conf = rating_confidence("league", r.minutes)
+        if conf and conf["level"] != "High":
+            risks.append(f"{conf['level'].lower()} sample: {int(r.minutes):,} league minutes this season")
+        if pd.notna(r.age) and r.age >= 30:
+            risks.append(f"age {int(r.age)}: little resale value")
+        if pd.notna(r.contract_end):
+            yrs = (pd.Timestamp(r.contract_end) - pd.Timestamp.now()).days / 365.25
+            end = f"{pd.Timestamp(r.contract_end):%b %Y}"
+            if yrs <= 1.0:
+                risks.append(f"final contract year (ends {end}): fee should be lower, but expect competition")
+            elif yrs <= 1.6:
+                risks.append(f"under 18 months left on contract (ends {end}): fee may start to fall")
+        if r.stretch:
+            risks.append("estimate is above budget; only the low end of the range fits")
+        if role and pd.notna(r.c_fit) and r.c_fit < 50:
+            risks.append(f"below-average fit for {role}")
+        return {"strengths": strengths, "concerns": concerns, "risks": risks}
 
     def _web_players_ucl(self, group, search, limit, season) -> list[dict]:
         """UCL directory: players with a combined-UCL rating, showing that rating

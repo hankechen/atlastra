@@ -1138,7 +1138,7 @@ function setupRatingExplain(name, season, have) {
         const w = Math.round(Math.abs(s.contrib || 0) / maxAbs * 100);
         return `<tr><td>${esc(s.label)}${s.lower_better ? ' <span class="muted">(lower better)</span>' : ''}</td>
           <td>${s.weight}%</td><td>${fmt(s)}</td>
-          <td>${s.pct == null ? '—' : ordinal(s.pct)}</td>
+          <td>${s.pct == null ? '<span class="muted" title="No data for this stat: scored as average">no data</span>' : ordinal(s.pct)}</td>
           <td><span class="rx-bar ${s.contrib < 0 ? 'neg' : 'pos'}" style="--w:${w}%"></span></td></tr>`;
       }).join('')}</tbody></table></div>
       <p class="rx-foot"><b>${esc(c.level)} confidence</b> · ${Number(e.minutes).toLocaleString()} minutes.

@@ -316,8 +316,11 @@ def _rate_group(g: pd.DataFrame, group_label: str, weights: dict,
         ex.append(pd.DataFrame({
             "player_id": g["player_id"].values, "metric": m, "per90": per90, "lower_better": inv,
             "weight": round(w[m] / total, 4), "value": shown.round(3).values,
-            "z": zs.round(3).values, "contrib": ((w[m] / total) * zs).round(4).values,
-            "pct": (zs.rank(pct=True) * 100).round(1).values}))
+            "z": zs.where(x.notna()).round(3).values,
+            "contrib": ((w[m] / total) * zs).round(4).values,
+            # a missing stat scores neutral (z=0) in the rating, but the breakdown
+            # must say "no data", not show it as a measured ~50th percentile
+            "pct": (zs.where(x.notna()).rank(pct=True) * 100).round(1).values}))
     shrink = mins / (mins + K)
     C_adj = shrink * C
     mu, sigma = C_adj.mean(), C_adj.std(ddof=0)
