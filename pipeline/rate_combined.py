@@ -54,6 +54,23 @@ SCOPES = {"league": (600, 600), "ucl": (300, 270)}
 # still in progress is compressed -- the factor climbs back to 1 as minutes build.
 FULL_SEASON_SHRINK = {"league": 0.715, "ucl": 0.61}
 
+# League-strength adjustment (League scope, outfield only), in rating points.
+# The rating compares players across all five leagues as if they were equally
+# hard; they aren't. Estimated from 921 moves between the top-5 leagues,
+# 2014/15-2025/26 (research/league_transfers.py: fit_league_offsets): each
+# mover's rating change beyond matched stayers = s[to] - s[from], fitted jointly,
+# centred so the minutes-weighted average player is unchanged. s > 0 means the
+# same player rates HIGHER in that league, so it is SUBTRACTED. 95% CIs:
+# PL [-3.8,-2.1], LL [-2.0,-0.3], SA [-0.9,0.9], BUN [1.3,3.4], L1 [1.8,3.5].
+# Stable across 2014-20 vs 2020-26 and for 1,800+ minute players. Applied in
+# score space (points / CURVE_SLOPE) before the soft-knee curve, so the top end
+# stays compressed. Keepers weren't in the study and stay unadjusted. Re-fit
+# with the research script before changing these.
+LEAGUE_INFLATION = {"ENG-Premier League": -2.95, "ESP-La Liga": -1.19,
+                    "ITA-Serie A": -0.01, "GER-Bundesliga": 2.36, "FRA-Ligue 1": 2.65}
+_INFL_CASE = ("CASE competition " + " ".join(
+    f"WHEN '{k}' THEN {v}" for k, v in LEAGUE_INFLATION.items()) + " ELSE 0 END")
+
 
 def _season_factor(scope: str, minutes, K: int) -> float:
     m = pd.to_numeric(minutes, errors="coerce").fillna(0)
@@ -186,7 +203,8 @@ WITH base AS (
            CASE WHEN competition = 'UCL' THEN 'ucl' ELSE 'league' END AS scope,
            games, minutes, goals, assists, xg, shots, chances_created,
            big_chances_created, dribbles_completed, tackles, interceptions,
-           passes_completed, pass_accuracy_pct, dribble_success_pct, duels_won_pct
+           passes_completed, pass_accuracy_pct, dribble_success_pct, duels_won_pct,
+           {INFL_CASE} AS league_infl
     FROM v_stats_combined
     WHERE player_id IS NOT NULL AND season = ?
 )
@@ -200,7 +218,8 @@ SELECT b.player_id, b.scope, p.player_name,
        SUM(b.interceptions) AS interceptions, SUM(b.passes_completed) AS passes_completed,
        SUM(b.pass_accuracy_pct * b.minutes) / NULLIF(SUM(b.minutes), 0) AS pass_accuracy_pct,
        SUM(b.dribble_success_pct * b.minutes) / NULLIF(SUM(b.minutes), 0) AS dribble_success_pct,
-       SUM(b.duels_won_pct * b.minutes) / NULLIF(SUM(b.minutes), 0) AS duels_won_pct
+       SUM(b.duels_won_pct * b.minutes) / NULLIF(SUM(b.minutes), 0) AS duels_won_pct,
+       COALESCE(SUM(b.league_infl * b.minutes) / NULLIF(SUM(b.minutes), 0), 0) AS league_infl
 FROM base b JOIN players p USING (player_id)
 LEFT JOIN ({FINE_SRC}) f USING (player_id)
 GROUP BY b.player_id, b.scope, p.player_name, p.position_group, f.fine
@@ -290,7 +309,7 @@ def _gk_ucl_df(con, season: str, min_min: int) -> pd.DataFrame:
 
 def _rate_group(g: pd.DataFrame, group_label: str, weights: dict,
                 metrics: dict, K: int, gain: float = 1.0,
-                season_factor: float = 1.0) -> pd.DataFrame:
+                season_factor: float = 1.0, league_infl=None) -> pd.DataFrame:
     """Returns (ratings, explain): `explain` is the per-player, per-metric breakdown
     of the SAME computation (weight, value, signed z, weighted contribution, rank
     within the group) -- what the profile's "How this rating works" panel shows,
@@ -326,11 +345,18 @@ def _rate_group(g: pd.DataFrame, group_label: str, weights: dict,
     mu, sigma = C_adj.mean(), C_adj.std(ddof=0)
     # per-position gain scales the spread (calibration); soft-knee curve maps to 1-99
     S = ((C_adj - mu) / sigma if sigma else C_adj * 0) * gain * season_factor
+    # league-strength adjustment, points -> score units (linear part of the curve)
+    adj_pts = (-pd.to_numeric(league_infl, errors="coerce").fillna(0.0) * season_factor
+               if league_infl is not None else pd.Series(0.0, index=g.index))
+    S_unadj = S
+    S = S + adj_pts / CURVE_SLOPE
     rating = pd.Series(_curve(S.values), index=g.index)
     out = pd.DataFrame({
         "player_id": g["player_id"].values, "player": g["player_name"].values,
         "position_group": group_label, "minutes": mins.astype(int).values,
-        "rating": rating.astype(int).values, "composite_adj": C_adj.round(4).values,
+        "rating": rating.astype(int).values, "composite_adj": S.round(5).values,
+        "rating_unadj": pd.Series(_curve(S_unadj.values), index=g.index).astype(int).values,
+        "league_adj": adj_pts.round(2).values,
         "shrink": shrink.round(3).values, "season_factor": round(season_factor, 3),
     # ties on the rounded rating break on the unrounded score, then id -- was an
     # unstable sort on rating alone, so WHICH tied player was rank 1 (and so got
@@ -383,7 +409,8 @@ def _rate_one_season(con, season: str) -> pd.DataFrame:
     no fine split (pre-2020/21), it falls back to the carried-back current fine, then
     a coarse->fine guess. Market-value calibration falls back to 1.0 for seasons with
     no market data (see _market_gain_mult)."""
-    df = con.execute(AGG.replace("{FINE_SRC}", _fine_src(con)), [season]).df()
+    df = con.execute(AGG.replace("{FINE_SRC}", _fine_src(con)).replace("{INFL_CASE}", _INFL_CASE),
+                     [season]).df()
     if df.empty:
         return pd.DataFrame()
     # past seasons: override the carried-back current position with that season's
@@ -436,7 +463,8 @@ def _rate_one_season(con, season: str) -> pd.DataFrame:
         sf = _season_factor(scope, s["minutes"], K)       # outfield pool; GKs share it
         for grp, g in s.groupby("position_group"):
             w = SCOPE_WEIGHTS.get(scope, {}).get(grp, WEIGHTS[grp])
-            r, e = _rate_group(g, grp, w, METRICS, K, gain.get(grp, 1.0), sf)
+            r, e = _rate_group(g, grp, w, METRICS, K, gain.get(grp, 1.0), sf,
+                               g["league_infl"] if scope == "league" else None)
             r["scope"] = scope
             frames.append(r)
             if not e.empty:
@@ -495,7 +523,7 @@ def rate_combined(season: str = FOCUS_SEASON, all_seasons: bool = True) -> None:
     con.execute("""CREATE TABLE player_ratings_combined AS SELECT
         player_id, season, scope, position_group, minutes, rating,
         rank_in_group, percentile, classification,
-        raw_rating, shrink, group_size, season_factor FROM out""")
+        raw_rating, shrink, group_size, season_factor, rating_unadj, league_adj FROM out""")
     con.execute("DROP TABLE IF EXISTS player_rating_explain")
     con.execute("""CREATE TABLE player_rating_explain AS SELECT
         player_id, season, scope, position_group, metric, per90, lower_better,

@@ -35,7 +35,10 @@ def load(db) -> pd.DataFrame:
         WITH lg AS (   -- exactly one top-5 league in the season
             SELECT player_id, season, any_value(league_key) AS league_key, sum(minutes) AS mins
             FROM player_season_stats GROUP BY 1, 2 HAVING count(DISTINCT league_key) = 1)
-        SELECT r.player_id, p.player_name, r.season, r.position_group, r.rating, r.minutes,
+        SELECT r.player_id, p.player_name, r.season, r.position_group,
+               -- the UNADJUSTED rating: this study is what estimates the league
+               -- adjustment, so measuring it on adjusted ratings would be circular
+               COALESCE(r.rating_unadj, r.rating) AS rating, r.minutes,
                lg.league_key, TRY_CAST(b.date_of_birth AS DATE) AS dob
         FROM player_ratings_combined r
         JOIN lg ON lg.player_id = r.player_id AND lg.season = r.season
@@ -169,3 +172,35 @@ def robustness(m: pd.DataFrame, db: str) -> dict:
     out["stayer_minutes"] = (round(m[~m.mover].minutes.mean()), round(m[~m.mover].minutes_2.mean()))
     out["mover_minutes"] = (round(m[m.mover].minutes.mean()), round(m[m.mover].minutes_2.mean()))
     return out
+
+
+def fit_league_offsets(m: pd.DataFrame, n_boot: int = 1000) -> dict:
+    """Joint least-squares fit: each mover's excess change = s[to] - s[from].
+    Offsets centred so the MINUTES-WEIGHTED average league-season is 0 (the
+    average player keeps his number; only the cross-league gaps change).
+    Returned in rating points: s[L] = how much LOWER the same player rates in
+    league L than average (so adjusted = rating - s[L]... see sign below)."""
+    mv = m[m.mover].dropna(subset=["excess"])
+    leagues = list(LG)
+    idx = {l: i for i, l in enumerate(leagues)}
+
+    def solve(d):
+        X = np.zeros((len(d), len(leagues)))
+        X[np.arange(len(d)), d.league_key_2.map(idx).values] += 1
+        X[np.arange(len(d)), d.league_key.map(idx).values] -= 1
+        # identifiability: add a soft sum-to-zero row (centred below anyway)
+        X = np.vstack([X, np.ones(len(leagues)) * 10])
+        y = np.concatenate([d.excess.values, [0]])
+        return np.linalg.lstsq(X, y, rcond=None)[0]
+
+    s = solve(mv)
+    w = m.groupby("league_key").minutes.sum().reindex(leagues).values
+    centre = lambda v: v - np.average(v, weights=w)
+    s = centre(s)
+    boots = np.array([centre(solve(mv.sample(len(mv), replace=True, random_state=i)))
+                      for i in range(n_boot)])
+    lo, hi = np.percentile(boots, [2.5, 97.5], axis=0)
+    # s[L] > 0 means players rate HIGHER after joining L -> the league inflates
+    # ratings; the adjustment SUBTRACTS it.
+    return {LG[l]: {"inflation": round(float(s[i]), 2), "ci": (round(float(lo[i]), 2), round(float(hi[i]), 2))}
+            for l, i in idx.items()}

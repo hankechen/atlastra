@@ -2991,3 +2991,4 @@ body[data-ptab]:not([data-ptab="overview"]):not([data-ptab="stats"]) .totals{dis
 .bb-v{text-align:right;font-weight:700;font-variant-numeric:tabular-nums}
 .bb-note{font-size:11px;color:var(--muted);margin-top:8px}
 @media (max-width:600px){.bb-row{grid-template-columns:110px 1fr 44px}}
+.rx-foot a{color:var(--accent)}

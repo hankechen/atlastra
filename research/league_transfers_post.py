@@ -93,14 +93,24 @@ def build(db: str) -> dict:
             f"for 2020–2026, even though our older seasons are rated without defensive stats.")},
         {"t": "h2", "text": "What this means for our ratings"},
         {"t": "p", "html": (
-            "The Atlastra League rating compares every player against everyone in his position across "
+            "The Atlastra League rating compared every player against everyone in his position across "
             "all five leagues, as if the leagues were equally hard. This study says they aren't. The "
             "same player produces less in the Premier League than in Ligue 1 or the Bundesliga, so a "
             "rating earned in those leagues reads a few points high next to a Premier League one.")},
+        {"t": "h2", "text": "Update: the rating now adjusts for league"},
         {"t": "p", "html": (
-            "We haven't built a league adjustment into the rating yet. Until we do, if you're comparing "
-            "a Ligue 1 or Bundesliga player with a Premier League one on the Shortlist or Compare pages, "
-            "knock about five points off before deciding they're better.")},
+            "Since this was published, the League rating corrects for it. We fitted one strength "
+            "value per league from all 921 moves at once, so each move counts as the gap between two "
+            "leagues. A player's rating now moves by <b>about +3 in the Premier League</b>, +1 in "
+            "La Liga, 0 in Serie A, −2 in the Bundesliga and −3 in Ligue 1 (less at the very top, "
+            "where the scale is compressed). The average player keeps his number.")},
+        {"t": "p", "html": (
+            "To check it wasn't just fitting the same data twice, we fitted it on moves from "
+            "2014–2020 only and tested it on 2020–2026 moves it had never seen. The average league "
+            "effect fell from 3.2 points to 1.7, and the Premier League one from −5.4 to −1.7. "
+            "What's left is mostly a general cost of moving that shows up whichever league a player "
+            "joins. Every profile's \"How is this rated?\" panel shows the adjustment and the "
+            "number without it. Goalkeepers and Champions League ratings aren't adjusted.")},
         {"t": "h2", "text": "What this doesn't show"},
         {"t": "list", "items": [
             f"Serie A isn't settled. It comes out {_s(early['Serie A'][0])} for 2014–2020 and "

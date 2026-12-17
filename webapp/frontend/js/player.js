@@ -1145,6 +1145,7 @@ function setupRatingExplain(name, season, have) {
         Small samples are pulled toward the group average (this one keeps ${Math.round((c.factor || 0) * 100)}% of its raw score),
         so a hot half-season can't top the chart on its own. High confidence from ${(c.high_at || 0).toLocaleString()} min.
         Counting stats blend per-90 rate and season total 50/50.</p>
+      ${e.league_adj ? `<p class="rx-foot"><b>League adjustment ${e.league_adj.points > 0 ? '+' : e.league_adj.points < 0 ? '−' : '±'}${Math.abs(e.league_adj.points)}:</b> the same player rates differently depending on the league (measured from 921 moves between the top five leagues), so ratings are adjusted to make leagues comparable. Without it: ${e.league_adj.unadjusted}. <a href="/blogpost.html?slug=what-a-league-move-does-to-a-players-rating">How we measured it</a></p>` : ''}
       ${e.season_factor ? `<p class="rx-foot"><b>Season in progress:</b> the average ${e.scope === 'ucl' ? 'UCL' : 'league'} player has played well short of a full season, so every rating this season is spread ${Math.round((1 - e.season_factor) * 100)}% closer to average than a completed season's would be. This fades out as the season fills in.</p>` : ''}
       <p class="rx-foot">Tiers: ${e.tiers.map((t) => `${esc(t.label)} (${esc(t.range)})`).join(' · ')}.</p>`;
     box.querySelectorAll('.rx-tabs button').forEach((b) => b.onclick = () => { scope = b.dataset.s; render(); });

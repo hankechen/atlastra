@@ -4552,6 +4552,7 @@ class SoccerDB:
             r = self.con.execute("""
                 SELECT c.rating, c.classification, c.minutes, c.rank_in_group,
                        c.position_group, c.raw_rating, c.season_factor,
+                       c.league_adj, c.rating_unadj,
                        (SELECT count(*) FROM player_ratings_combined g WHERE g.season = c.season
                           AND g.scope = c.scope AND g.position_group = c.position_group)
                 FROM player_ratings_combined c
@@ -4565,7 +4566,7 @@ class SoccerDB:
             return {"available": False}
         if not r or not rows:
             return {"available": False}
-        rating, cls, mins, rank, grp, raw, sf, n = r
+        rating, cls, mins, rank, grp, raw, sf, ladj, unadj, n = r
         return {
             "available": True, "player": name, "season": season,
             "season_label": _fmt_season(season), "scope": scope,
@@ -4575,6 +4576,10 @@ class SoccerDB:
             "min_minutes": RATING_MIN_MIN[scope],
             "confidence": rating_confidence(scope, mins),
             "season_factor": None if sf is None or sf >= 0.999 else round(float(sf), 2),
+            # shown as the change in the DISPLAYED number (the curve compresses the
+            # top end, so a 2.2-point shift can move an 82 by only 1)
+            "league_adj": None if ladj is None or abs(ladj) < 0.05 or unadj is None else {
+                "points": _i(rating) - _i(unadj), "unadjusted": _i(unadj)},
             "override": ({"computed": _i(raw)} if raw is not None and _i(raw) != _i(rating) else None),
             "stats": [{"metric": m, "label": RATING_METRIC_LABEL.get(m, m), "per90": bool(p90),
                        "lower_better": bool(lb), "weight": round(float(w) * 100),
