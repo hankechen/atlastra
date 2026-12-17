@@ -2976,3 +2976,18 @@ body[data-ptab]:not([data-ptab="overview"]):not([data-ptab="stats"]) .totals{dis
 .rc-rep.good b{color:#16a34a}.rc-rep.bad b{color:#dc2626}.rc-rep.warn b{color:#d97706}
 .rc-foot{font-size:11px;color:var(--muted);line-height:1.5;margin-top:6px}
 @media (max-width:640px){.rc-parts>div{grid-template-columns:110px 1fr 28px}.rc-val{text-align:left}.rc-presets{margin-left:0}}
+
+/* blog: diverging bar chart block */
+.blog-bars{margin:18px 0;padding:14px 16px;border:1px solid var(--border);border-radius:10px}
+.blog-bars figcaption{font-size:13px;font-weight:700;margin-bottom:10px}
+.bb-row{display:grid;grid-template-columns:170px 1fr 52px;gap:10px;align-items:center;font-size:13px;margin:7px 0}
+.bb-k em{font-style:normal;color:var(--muted);font-size:11px}
+.bb-track{position:relative;height:16px}
+.bb-track i{position:absolute;top:0;bottom:0}
+.bb-track .zero{left:50%;width:1px;background:var(--muted);opacity:.6}
+.bb-track .bar{top:3px;bottom:3px;border-radius:3px}
+.bb-track .bar.pos{background:#16a34a}.bb-track .bar.neg{background:#dc2626}
+.bb-track .ci{top:7px;height:2px;background:var(--text);opacity:.55}
+.bb-v{text-align:right;font-weight:700;font-variant-numeric:tabular-nums}
+.bb-note{font-size:11px;color:var(--muted);margin-top:8px}
+@media (max-width:600px){.bb-row{grid-template-columns:110px 1fr 44px}}
