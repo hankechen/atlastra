@@ -271,6 +271,12 @@ def _gk_league_df(con, season: str, min_min: int) -> pd.DataFrame:
     df["player_id"] = [xwalk.get((p, t)) for p, t in zip(df["player"], df["team"])]
     df = df[df["player_id"].notna()].copy()
     df["player_id"] = df["player_id"].astype("int64")
+    # The name matcher can land a keeper on an outfielder with a similar name
+    # (Malaga's Alfonso Herrero -> Understat's "Alfonso", i.e. Alfonso Pedraza,
+    # who then got a GK rating next to his FB one). Only accept GK targets.
+    gk_ids = {r[0] for r in con.execute(
+        "SELECT player_id FROM players WHERE position_group = 'GK'").fetchall()}
+    df = df[df["player_id"].isin(gk_ids)]
     # one row per id (keepers who switched clubs): keep the max-minutes spell
     return df.sort_values("minutes", ascending=False).drop_duplicates("player_id")
 
