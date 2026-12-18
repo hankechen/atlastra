@@ -6686,9 +6686,23 @@ class SoccerDB:
         found.sort(key=lambda x: -x["rating"])
         return found[:top]
 
+    # information_schema.tables is slow on this warehouse (~0.12 s a lookup with
+    # all its views) and some endpoints check a table per player -- the Shortlist
+    # spent ~2 s of every request here. Tables are only ever added while the
+    # server runs, never dropped, so a positive answer is cached for good and a
+    # negative one for 5 min (picks up a table a refresher creates). duckdb_tables()
+    # / duckdb_views() are the cheap catalog functions.
+    _TABLE_CACHE: dict = {}
+
     def _table_exists(self, name: str) -> bool:
-        return bool(self.con.execute(
-            "SELECT 1 FROM information_schema.tables WHERE table_name = ?", [name]).fetchone())
+        hit = SoccerDB._TABLE_CACHE.get(name)
+        if hit is True or (hit and hit > time.time()):
+            return hit is True
+        ok = bool(self.con.execute(
+            "SELECT 1 FROM duckdb_tables() WHERE table_name = ? UNION ALL "
+            "SELECT 1 FROM duckdb_views() WHERE view_name = ? LIMIT 1", [name, name]).fetchone())
+        SoccerDB._TABLE_CACHE[name] = True if ok else time.time() + 300
+        return ok
 
     def _player_age(self, datamb_name: str) -> int | None:
         r = self.con.execute(
