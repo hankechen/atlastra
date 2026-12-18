@@ -203,7 +203,64 @@ def _fetch_rows() -> tuple:
             if row and row[0] not in seen:
                 seen.add(row[0])
                 rows.append(row)
-    return rows, failed
+    return _overlay_live(rows), failed
+
+
+def _halfs_minute(halfs: dict):
+    """Live minute from the match page's half start times ('dd.mm.yyyy HH:MM:SS',
+    FotMob's CET). None at a break or when nothing is running."""
+    from zoneinfo import ZoneInfo
+    def t(k):
+        v = (halfs or {}).get(k) or ""
+        try:
+            return datetime.strptime(v, "%d.%m.%Y %H:%M:%S").replace(
+                tzinfo=ZoneInfo("Europe/Berlin")).timestamp()
+        except ValueError:
+            return None
+    now = datetime.now().timestamp()
+    for start, end, base in (("secondExtraHalfStarted", None, 105), ("firstExtraHalfStarted",
+                             "firstExtraHalfEnded", 90), ("secondHalfStarted", "secondHalfEnded", 45),
+                             ("firstHalfStarted", "firstHalfEnded", 0)):
+        s0 = t(start)
+        if s0:
+            if end and t(end):
+                return None                      # that half is over -> a break
+            return base + int((now - s0) // 60) + 1
+    return None
+
+
+def _overlay_live(rows: list) -> list:
+    """Re-read every match that is in play (or past kickoff but still listed as
+    not started -- the league page is CDN-cached) from its own public match page:
+    current score, status and the live clock (liveTime, else from half start
+    times). A few requests per cycle; failures leave the row as it was."""
+    from pipeline.fotmob_public import page
+    now = datetime.now().timestamp()
+    out = []
+    for r in rows:
+        r = list(r)
+        due = r[6] == "inprogress" or (r[6] == "notstarted" and r[5] and r[5] <= now <= r[5] + 4 * 3600)
+        if due:
+            try:
+                pp = page(f"/match/{int(r[0])}", ttl=45)
+                st = dict((pp.get("header") or {}).get("status") or {})
+                teams = (pp.get("header") or {}).get("teams") or []
+                if st.get("started") and not st.get("finished"):
+                    st["ongoing"] = True
+                stype, sdesc = _status(st)
+                r[6], r[7] = stype, sdesc
+                if stype == "inprogress":
+                    r[8] = _minute(st) or _halfs_minute(st.get("halfs"))
+                    if r[8] is None:
+                        r[7] = "Half-time"
+                if stype in ("inprogress", "finished") and len(teams) == 2:
+                    r[15], r[16] = _int(teams[0].get("score")), _int(teams[1].get("score"))
+                    if stype == "finished" and None not in (r[15], r[16]):
+                        r[19] = 1 if r[15] > r[16] else 2 if r[16] > r[15] else 3
+            except Exception as e:               # noqa: BLE001
+                print(f"  ! live overlay {r[0]}: {type(e).__name__} {str(e)[:80]}", flush=True)
+        out.append(tuple(r))
+    return out
 
 
 def _fetch_rows_api() -> tuple:

@@ -2380,7 +2380,10 @@ def _live_refresher():
         from pipeline import load_live_fotmob as fm
         # Public league pages (CDN-cached up to 1h): one sweep every 15 min,
         # live or not -- faster polling would add load without fresher data.
-        LIVE_POLL = IDLE_POLL = max(900, int(os.environ.get("ATLASTRA_PUBLIC_POLL", "900")))
+        # League pages are cached in-process for 10 min; while games are in play
+        # the loop re-reads only those games' match pages (live clock + score).
+        IDLE_POLL = max(600, int(os.environ.get("ATLASTRA_PUBLIC_POLL", "900")))
+        LIVE_POLL = max(45, int(os.environ.get("ATLASTRA_LIVE_POLL", "60")))
         n_live = 0
         while True:
             try:
