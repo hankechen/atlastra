@@ -143,7 +143,18 @@ class FotmobAuth:
         return h
 
     def get(self, path: str, timeout: int = 25):
-        """GET a signed www.fotmob.com API path and return parsed JSON."""
+        """The payload of a www.fotmob.com /api/data path.
+
+        Since 2026-12-15 FotMob's /api/* sits behind a Cloudflare Turnstile bot
+        check, which we do not get around. FotMob agreed we may use their publicly
+        accessible data within rate limits, so this now answers from the public
+        page that carries the same payload (pipeline/fotmob_public.py). The signed
+        API path below is kept only for if FotMob grants direct API access."""
+        from pipeline import fotmob_public
+        return fotmob_public.api_get(path)
+
+    def get_signed_api(self, path: str, timeout: int = 25):
+        """OLD direct signed API call (blocked by Turnstile; not used)."""
         r = tls_requests.get(HOME + path, headers=self.headers(path), timeout=timeout)
         r.raise_for_status()
         return r.json()

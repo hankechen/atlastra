@@ -2378,8 +2378,9 @@ def _live_refresher():
     if FOTMOB:
         # FotMob path: rebuild live_matches from FotMob (server-side, no proxy/Mac).
         from pipeline import load_live_fotmob as fm
-        LIVE_POLL = int(os.environ.get("ATLASTRA_LIVE_POLL", "45"))
-        IDLE_POLL = int(os.environ.get("ATLASTRA_IDLE_POLL", "300"))
+        # Public league pages (CDN-cached up to 1h): one sweep every 15 min,
+        # live or not -- faster polling would add load without fresher data.
+        LIVE_POLL = IDLE_POLL = max(900, int(os.environ.get("ATLASTRA_PUBLIC_POLL", "900")))
         n_live = 0
         while True:
             try:

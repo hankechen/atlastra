@@ -12,6 +12,7 @@ SoccerDB.web_live() and the whole live UI work unchanged.
 
     python -m pipeline.load_live_fotmob        # one refresh
 """
+import re
 import sys
 from datetime import date, datetime, timedelta
 from pathlib import Path
@@ -160,8 +161,53 @@ def fetch_rows() -> list:
     return _fetch_rows()[0]
 
 
+def _page_match(m: dict) -> dict:
+    """A public-page fixture -> the /api/data/matches match shape _map() reads
+    (score from scoreStr, timeTS from utcTime)."""
+    st = dict(m.get("status") or {})
+    home, away = dict(m.get("home") or {}), dict(m.get("away") or {})
+    sc = re.match(r"\s*(\d+)\s*-\s*(\d+)", st.get("scoreStr") or "")
+    if sc:
+        home["score"], away["score"] = int(sc.group(1)), int(sc.group(2))
+    if st.get("started") and not st.get("finished"):
+        st["ongoing"] = True          # pages carry no clock; treat started as in play
+    ts = None
+    try:
+        ts = datetime.fromisoformat(st["utcTime"].replace("Z", "+00:00")).timestamp() * 1000
+    except (KeyError, TypeError, ValueError):
+        pass
+    return {"id": m.get("id"), "home": home, "away": away, "status": st, "timeTS": ts,
+            "tournamentStage": None}
+
+
 def _fetch_rows() -> tuple:
-    """(rows, n_failed_days) across the [today-BACK, today+AHEAD] window."""
+    """(rows, n_failed_pages) for the [today-BACK, today+AHEAD] window, read from
+    FotMob's public league pages (pipeline/fotmob_public.py explains why/how)."""
+    from pipeline.fotmob_public import league_page
+    rows, seen, failed = [], set(), 0
+    today = date.today()
+    lo = datetime.combine(today - timedelta(days=LIVE_DAYS_BACK), datetime.min.time()).timestamp()
+    hi = datetime.combine(today + timedelta(days=LIVE_DAYS_AHEAD + 1), datetime.min.time()).timestamp()
+    for lid, (key, name, group) in {**COVERED, **QUAL}.items():
+        try:
+            fx = (league_page(lid).get("fixtures") or {}).get("allMatches") or []
+        except Exception as e:                     # noqa: BLE001
+            print(f"  ! league {lid}: {type(e).__name__} {str(e)[:80]}", flush=True)
+            failed += 1
+            continue
+        for raw in fx:
+            m = _page_match(raw)
+            if not m["timeTS"] or not (lo <= m["timeTS"] / 1000 < hi):
+                continue
+            row = _map(m, key, name, group, lid in QUAL)
+            if row and row[0] not in seen:
+                seen.add(row[0])
+                rows.append(row)
+    return rows, failed
+
+
+def _fetch_rows_api() -> tuple:
+    """OLD: signed /api/data/matches (Turnstile-blocked since 2026-12-15; unused)."""
     rows, seen, failed = [], set(), 0
     today = date.today()
     for delta in range(-LIVE_DAYS_BACK, LIVE_DAYS_AHEAD + 1):
@@ -196,7 +242,7 @@ def refresh() -> tuple:
     wiping matches we simply couldn't re-read this cycle."""
     rows, failed = _fetch_rows()
     if not rows:
-        print(f"fotmob live: no rows fetched ({failed} day(s) failed) -- keeping existing feed",
+        print(f"fotmob live: no rows fetched ({failed} page(s) failed) -- keeping existing feed",
               flush=True)
         return 0, 0
     con = connect_retry(DB_PATH, read_only=False)
