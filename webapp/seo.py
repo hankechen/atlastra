@@ -61,6 +61,9 @@ PAGE_META = {
     "leaders.html": ("Stat Leaders",
         "This season's leaders for goals, assists and advanced metrics across "
         "Europe's top leagues.", False),
+    "evaluation.html": ("Evaluation Lab: How Accurate Are Our Predictions?",
+        "Atlastra's match predictions scored on thousands of unseen results against "
+        "Elo and simple baselines, with a calibration curve.", False),
     "rankings.html": ("Player Rankings",
         "The top-rated players by position and league on Atlastra's rating engine.", False),
     "compare.html": ("Compare Players",
@@ -248,7 +251,7 @@ def sitemap_xml() -> bytes:
     lm = c["lastmod"]
     urls = [_url("/", lm, "1.0")]
     for page in ("players.html", "teams.html", "search.html", "leaders.html",
-                 "rankings.html", "archetypes.html", "compare.html", "scout.html", "recruit.html",
+                 "rankings.html", "evaluation.html", "archetypes.html", "compare.html", "scout.html", "recruit.html",
                  "worldcup.html", "ucl.html", "live.html", "bestxi.html",
                  "trajectory.html", "squadplan.html", "styles.html", "daily.html",
                  "mystery.html", "guess.html", "higherlower.html", "draft.html",

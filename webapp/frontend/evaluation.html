@@ -1,0 +1,53 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Atlastra — Evaluation Lab</title>
+<link rel="icon" type="image/svg+xml" href="/favicon.svg">
+<link rel="manifest" href="/manifest.webmanifest">
+<meta name="theme-color" content="#0e1220">
+<link rel="apple-touch-icon" href="/icons/apple-touch-icon.png">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="Atlastra">
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="/css/styles.css?v=102">
+<style>
+  .ev-grid{display:grid;grid-template-columns:1fr 1fr;gap:16px;margin-top:16px}
+  @media (max-width:900px){.ev-grid{grid-template-columns:1fr}}
+  .ev-tbl{width:100%;border-collapse:collapse;font-size:14px}
+  .ev-tbl th{text-align:right;color:var(--muted);font-weight:600;font-size:12px;padding:6px 8px;border-bottom:1px solid var(--border)}
+  .ev-tbl th:first-child,.ev-tbl td:first-child{text-align:left}
+  .ev-tbl td{text-align:right;padding:8px;border-bottom:1px solid var(--border);font-variant-numeric:tabular-nums}
+  .ev-tbl tr.ev-site td{font-weight:700}
+  .ev-ci{color:var(--muted);font-size:12px;display:block}
+  .ev-good{color:var(--green)} .ev-bad{color:var(--red)}
+  .ev-verdict{font-size:15px;line-height:1.6}
+  .ev-verdict li{margin:6px 0}
+  .ev-note{color:var(--muted);font-size:13px;line-height:1.55;margin-top:10px}
+  .ev-h{font-size:16px;font-weight:700;margin:0 0 10px}
+  .ev-big{font-size:28px;font-weight:800}
+</style>
+</head>
+<body>
+<div class="app">
+  <aside class="sidebar" id="sidebar"></aside>
+  <main class="main">
+    <div class="topbar">
+      <div class="search"><span>⌕</span><input id="searchBox" placeholder="Search players, teams, matches…"><span class="kbd">/</span></div>
+      <div class="tb-icons"><span class="badge" data-n="3">🔔</span><div class="avatar"></div></div>
+    </div>
+
+    <div class="page-head">
+      <div><h2>Evaluation Lab</h2><p>How good are Atlastra's match predictions? Scored against thousands of real results the models never saw, next to simple baselines.</p></div>
+    </div>
+
+    <div id="ev-out"><div class="card">Loading…</div></div>
+  </main>
+</div>
+<script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.min.js"></script>
+<script src="/js/api.js?v=38"></script>
+<script src="/js/evaluation.js?v=1"></script>
+</body>
+</html>

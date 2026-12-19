@@ -1670,6 +1670,13 @@ def api(path: str, q: dict) -> dict | list:
         if path == "/api/predictions/summary":
             from webapp import prediction_log
             return prediction_log.summary()
+        if path == "/api/evaluation":
+            # held-out backtest is fixed (computed once by research.evaluation_lab);
+            # the live-log section is re-scored on every request from the log itself.
+            from research import evaluation_lab as EL
+            res = json.loads(EL.OUT.read_text()) if EL.OUT.exists() else {"backtest": None}
+            res["live"] = EL.live()
+            return res
         if path == "/api/ucl":
             return d.web_ucl_competition(_season(q))
         if path == "/api/ucl_leaders":

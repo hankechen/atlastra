@@ -642,6 +642,7 @@ const NAV_ANALYTICS = [
   // leaderboards
   ['Rankings', 'rankings', '/rankings.html'],
   ['Stat Leaders', 'rankings', '/leaders.html'],
+  ['Evaluation Lab', 'trend', '/evaluation.html'],
   ['Big Game Index', 'biggame', '/biggame.html'],
   // discovery & tools
   ['Find the Next…', 'target', '/findnext.html'],
