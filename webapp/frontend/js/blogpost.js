@@ -25,14 +25,17 @@ function block(b) {
     case 'bars': {   // diverging bar chart around zero, optional 95% interval whiskers
       const items = b.items || [];
       const span = Math.max(...items.flatMap((x) => [Math.abs(x.v), Math.abs(x.lo ?? x.v), Math.abs(x.hi ?? x.v)]), 0.1);
-      const pos = (v) => 50 + (v / span) * 48;              // % from the left edge
-      const fmt = (v) => (v > 0 ? '+' : v < 0 ? '−' : '') + Math.abs(v).toFixed(1);
+      // all-positive data (e.g. correlations) starts at the left edge, not the middle
+      const allPos = items.every((x) => x.v >= 0 && (x.lo ?? 0) >= 0);
+      const pos = allPos ? (v) => 2 + (v / span) * 96 : (v) => 50 + (v / span) * 48;
+      const dp = b.dp ?? 1, signed = b.signed !== false;     // correlations: dp 2, unsigned
+      const fmt = (v) => (v < 0 ? '−' : signed && v > 0 ? '+' : '') + Math.abs(v).toFixed(dp);
       return `<figure class="blog-bars">${b.title ? `<figcaption>${esc(b.title)}</figcaption>` : ''}
         ${items.map((x) => {
           const l = Math.min(pos(0), pos(x.v)), w = Math.abs(pos(x.v) - pos(0));
           const ci = x.lo != null ? `<i class="ci" style="left:${pos(x.lo)}%;width:${pos(x.hi) - pos(x.lo)}%"></i>` : '';
           return `<div class="bb-row"><span class="bb-k">${esc(x.k)}${x.n ? ` <em>n=${esc(x.n)}</em>` : ''}</span>
-            <span class="bb-track"><i class="zero"></i><i class="bar ${x.v < 0 ? 'neg' : 'pos'}" style="left:${l}%;width:${w}%"></i>${ci}</span>
+            <span class="bb-track">${allPos ? '' : '<i class="zero"></i>'}<i class="bar ${x.v < 0 ? 'neg' : 'pos'}" style="left:${l}%;width:${w}%"></i>${ci}</span>
             <span class="bb-v">${fmt(x.v)}</span></div>`;
         }).join('')}
         ${b.note ? `<div class="bb-note">${esc(b.note)}</div>` : ''}</figure>`;
