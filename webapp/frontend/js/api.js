@@ -632,7 +632,6 @@ const NAV_MAIN = [
   ]],
   ['Champions League', 'ucl', '/ucl.html'],
   ['World Cup', 'worldcup', '/worldcup.html'],
-  ['Feed', 'feed', '/feed.html'],
   ['Tactics Lab', 'tactics', '/tactics.html'],
   ['Blog', 'blog', '/blog.html'],
   ['Search', 'search', '/search.html'],
@@ -645,11 +644,8 @@ const NAV_ANALYTICS = [
   ['Evaluation Lab', 'trend', '/evaluation.html'],
   ['Big Game Index', 'biggame', '/biggame.html'],
   // discovery & tools
-  ['Find the Next…', 'target', '/findnext.html'],
   ['Value Finder', 'value', '/value.html'],
   ['Risers & Fallers', 'trend', '/trajectory.html'],
-  ['Football DNA Map', 'dnamap', '/dnamap.html'],
-  ['Best XI on a Budget', 'budget', '/bestxi.html'],
   ['Player Cards', 'card', '/card.html'],
 ];
 // Games & engagement hub
@@ -660,8 +656,6 @@ const NAV_GAMES = [
   ['Guess the Rating', 'guess', '/guess.html'],
   ['Higher or Lower', 'higherlower', '/higherlower.html'],
   ['Guess the Player', 'mystery', '/mystery.html'],
-  ['Draft Battle', 'draft', '/draft.html'],
-  ['Build a Player', 'buildplayer', '/buildplayer.html'],
 ];
 
 // in-page sub-tabs mirroring the sidebar groups. tab = [label, href, activeKey];

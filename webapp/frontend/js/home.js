@@ -120,7 +120,6 @@ setInterval(() => { if (!document.hidden) loadLiveWidget(); }, 30000);
     ['guess', 'Guess the Rating', 'Read the line, guess the rating', '/guess.html'],
     ['higherlower', 'Higher or Lower', 'Pick the bigger stat', '/higherlower.html'],
     ['mystery', 'Guess the Player', 'Unmask the mystery player', '/mystery.html'],
-    ['draft', 'Draft Battle', 'Draft an XI, beat the board', '/draft.html'],
   ];
   document.getElementById('gamesList').innerHTML = GAMES.map(([ic, name, sub, href]) =>
     `<a class="grow" href="${href}"><span class="gic">${svg(ic)}</span>

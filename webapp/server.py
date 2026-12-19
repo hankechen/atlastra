@@ -80,7 +80,6 @@ from webapp import blog  # noqa: E402
 from webapp import auto_blog  # noqa: E402
 from webapp import tactics  # noqa: E402
 from webapp import shortlink  # noqa: E402
-from webapp import build_player  # noqa: E402
 from webapp import ask_agent  # noqa: E402
 from webapp import career  # noqa: E402
 
@@ -1589,8 +1588,6 @@ def api(path: str, q: dict) -> dict | list:
                                 q.get("season", [None])[0])
         return scout_ai.scout_report(data, refresh=q.get("refresh", ["0"])[0] == "1")
     with SoccerDB(read_only=DB_READ_ONLY) as d:
-        if path == "/api/build_player/config":  # Build a Player: positions, sliders, budgets
-            return build_player.config(d.con)
         if path == "/api/tactics/squad":       # Tactics Lab: squad + auto XI for a formation
             team = q.get("team", [""])[0]
             # No formation asked for means "give me this club's default", and its default is
@@ -1768,11 +1765,6 @@ def api(path: str, q: dict) -> dict | list:
             return d.web_match_search(q.get("a", [""])[0], q.get("b", [""])[0])
         if path == "/api/legends":
             return d.web_legends()
-        if path == "/api/find_next":
-            return d.web_find_next(q.get("legend", ["xavi"])[0])
-        if path == "/api/best_xi":
-            return d.web_best_xi(float(q.get("budget", ["200"])[0]),
-                                 q.get("formation", ["4-3-3"])[0])
         if path == "/api/card":
             return d.web_card(q.get("name", ["Pedri"])[0], q.get("season", [None])[0])
         if path == "/api/preview":
@@ -1815,8 +1807,6 @@ def api(path: str, q: dict) -> dict | list:
         if path == "/api/squad_plan":             # squad gaps now and as the squad ages
             return d.web_squad_plan(q.get("team", ["Manchester United"])[0],
                                     horizon=int(q.get("horizon", ["3"])[0]))
-        if path == "/api/dna_map":
-            return d.web_dna_map(int(q.get("min_minutes", ["900"])[0]))
         if path == "/api/archetypes":
             return d.web_archetypes()
         if path == "/api/archetype":
@@ -1839,8 +1829,6 @@ def api(path: str, q: dict) -> dict | list:
             return d.web_daily_challenge(q.get("date", [""])[0] or "1970-01-01")
         if path == "/api/player_quiz":
             return d.web_player_quiz(q.get("date", [None])[0])
-        if path == "/api/draft_pool":
-            return d.web_draft_pool(q.get("formation", ["4-3-3"])[0])
         if path == "/api/team_options":
             return d.web_team_options()
         if path == "/api/team_style":
@@ -2058,26 +2046,6 @@ class Handler(BaseHTTPRequestHandler):
                 self._json({"error": err}, 400)
                 return
             self._json({"ok": True, "saved": n})
-            return
-        if u.path == "/api/build_player/rate":         # score a fictional build
-            group = str(b.get("position", ""))
-            attrs_in = b.get("attrs") or {}
-            if not isinstance(attrs_in, dict):
-                self._json({"available": False, "error": "Bad attrs."}, 400)
-                return
-            attrs = {}
-            for k, v in attrs_in.items():
-                try:
-                    attrs[str(k)] = int(v)
-                except (TypeError, ValueError):
-                    continue
-            try:
-                minutes = int(b.get("minutes", 1800))
-            except (TypeError, ValueError):
-                minutes = 1800
-            with SoccerDB(read_only=DB_READ_ONLY) as d:
-                res = build_player.build_rating(d.con, group, minutes, attrs)
-            self._json(res, 200 if res.get("available") else 400)
             return
         if u.path == "/api/tactics/sim":               # Tactics Lab simulation
             with SoccerDB(read_only=DB_READ_ONLY) as d:
@@ -2327,6 +2295,12 @@ class Handler(BaseHTTPRequestHandler):
             return
         # static
         rel = u.path.lstrip("/") or "index.html"
+        if rel in _RETIRED_PAGES:                      # pages cut Dec 18 -> nearest live page
+            self.send_response(301)
+            self.send_header("Location", _RETIRED_PAGES[rel])
+            self.send_header("Content-Length", "0")
+            self.end_headers()
+            return
         f = (FRONTEND / rel).resolve()
         if not str(f).startswith(str(FRONTEND)) or not f.is_file():
             self._send(404, b"Not found", "text/plain")
@@ -2724,6 +2698,17 @@ def _national_warmer():
 # The home page fires these exact requests on every visit (keys must match the
 # browser's raw query string). Recompute them just before their cache entry
 # expires so visitors never pay a cold-query hit (1-6s on this RAM-starved box).
+# Pages pruned on 2026-12-18 (single-digit visitors/month). Old links and indexed
+# URLs land on the closest page that still exists instead of a 404.
+_RETIRED_PAGES = {
+    "bestxi.html": "/recruit.html",
+    "findnext.html": "/scout.html",
+    "dnamap.html": "/archetypes.html",
+    "draft.html": "/daily.html",
+    "buildplayer.html": "/daily.html",
+    "feed.html": "/",
+}
+
 _HOT_KEYS = ["/api/live?recent=40&upcoming=20", "/api/team_of_week", "/api/discover",
              "/api/overview", "/api/rankings?limit=10", "/api/spotlight",
              "/api/highlights?period=day", "/api/highlights?period=week",

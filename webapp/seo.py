@@ -84,8 +84,6 @@ PAGE_META = {
     "live.html": ("Live Scores & Fixtures",
         "Live football scores and fixtures for the top-5 leagues, the Champions "
         "League and international tournaments.", False),
-    "bestxi.html": ("Team of the Week & Best XI",
-        "The best XI by Atlastra ratings, plus tournament teams of the week.", False),
     "trajectory.html": ("Risers & Fallers — Next-Season Projections",
         "Which players are projected to improve or decline next season, plus the "
         "measured aging curve by position.", False),
@@ -104,17 +102,12 @@ PAGE_META = {
     "higherlower.html": ("Higher or Lower: Football Stats",
         "Higher or lower with real player stats from Europe's top leagues. How "
         "long can your streak go?", False),
-    "draft.html": ("Draft Battle",
-        "Draft a football XI from real rated players and battle another squad.", False),
     "predict.html": ("Score Predictor",
         "Predict scores for upcoming top-5 league and Champions League fixtures "
         "and compare with the model.", False),
     "styles.html": ("Team Playing Styles",
         "How every top-5 league club plays: possession, pressing, directness and "
         "chance creation, side by side.", False),
-    "buildplayer.html": ("Build a Player",
-        "Build your ideal footballer from real players' best attributes and see "
-        "the rating it earns.", False),
 }
 
 # Private/per-user pages -> never indexed (also blocked in robots.txt).
@@ -252,10 +245,10 @@ def sitemap_xml() -> bytes:
     urls = [_url("/", lm, "1.0")]
     for page in ("players.html", "teams.html", "search.html", "leaders.html",
                  "rankings.html", "evaluation.html", "archetypes.html", "compare.html", "scout.html", "recruit.html",
-                 "worldcup.html", "ucl.html", "live.html", "bestxi.html",
+                 "worldcup.html", "ucl.html", "live.html",
                  "trajectory.html", "squadplan.html", "styles.html", "daily.html",
-                 "mystery.html", "guess.html", "higherlower.html", "draft.html",
-                 "predict.html", "buildplayer.html"):
+                 "mystery.html", "guess.html", "higherlower.html",
+                 "predict.html"):
         urls.append(_url("/" + page, lm, "0.8"))
     for name in sorted(c["players"]):
         urls.append(_url(f"/player.html?name={quote(name, safe='')}", lm, "0.6"))
