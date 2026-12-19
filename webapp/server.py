@@ -2727,7 +2727,12 @@ def _national_warmer():
 _HOT_KEYS = ["/api/live?recent=40&upcoming=20", "/api/team_of_week", "/api/discover",
              "/api/overview", "/api/rankings?limit=10", "/api/spotlight",
              "/api/highlights?period=day", "/api/highlights?period=week",
-             "/api/highlight_players"] + [
+             "/api/highlight_players",
+             # Shortlist's default view (recruit.js: pos=CB, 900 min, balanced). Its first
+             # call after a restart took ~25 s on prod (cold pages on a box deep in swap,
+             # vs 0.4 s locally); warming it also pages in the tables every other filter
+             # combination reads, which then answer in well under a second.
+             "/api/recruit?pos=CB&min_minutes=900&preset=balanced"] + [
     "/api/standings?league=" + quote(k) for k in
     ("ENG-Premier League", "ESP-La Liga", "ITA-Serie A", "GER-Bundesliga", "FRA-Ligue 1")]
 
