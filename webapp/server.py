@@ -2455,6 +2455,58 @@ def _team_info_refresher():
         time.sleep(TEAM_INFO_EVERY)
 
 
+def _post_match_due(keys, last_run: float, now: float) -> bool:
+    """True when a match in `keys` (live_matches tournament_key) has finished since
+    the last stats refresh, and the day's games are over: nothing in those
+    competitions is live or kicks off in the next 3h, and the last one ended at
+    least POST_MATCH_DELAY ago (FotMob needs a little while to finalise its numbers
+    after full-time). End time is approximated as kickoff + 2h. Used so profile
+    stats land the same evening instead of at the next 24h tick."""
+    delay = int(os.environ.get("ATLASTRA_POST_MATCH_DELAY", str(2 * 3600)))
+    ph = ",".join("?" * len(keys))
+    with SoccerDB(read_only=DB_READ_ONLY) as d:
+        r = d.con.execute(
+            f"""SELECT
+                  max(CASE WHEN status_type = 'finished' THEN start_timestamp END),
+                  count(*) FILTER (WHERE status_type = 'inprogress'),
+                  count(*) FILTER (WHERE status_type = 'notstarted'
+                                     AND start_timestamp BETWEEN ? AND ?)
+                FROM live_matches WHERE tournament_key IN ({ph})""",
+            [int(now) - 4 * 3600, int(now) + 3 * 3600, *keys]).fetchone()
+    last_ko, n_live, n_soon = r
+    if not last_ko or n_live or n_soon:
+        return False
+    ended = last_ko + 2 * 3600
+    return ended > last_run and now >= ended + delay
+
+
+def _stats_refresh_loop(name: str, refresh, keys, every: int, delay0: int):
+    """Daily refresh plus an extra post-match one (see _post_match_due)."""
+    import time
+    time.sleep(delay0)
+    last = 0.0
+    while True:
+        now = time.time()
+        why = None
+        if now - last >= every:
+            why = "daily"
+        else:
+            try:
+                if now - last >= 3 * 3600 and _post_match_due(keys, last, now):
+                    why = "post-match"
+            except Exception as e:                     # noqa: BLE001
+                print(f"{name} post-match check: {type(e).__name__}: {str(e)[:120]}", flush=True)
+        if why:
+            try:
+                with _FOTMOB_LOCK:
+                    n = refresh()
+                print(f"{name} refresh (FotMob, {why}): {n} player-rows", flush=True)
+            except Exception as e:                     # noqa: BLE001
+                print(f"{name} refresher: {type(e).__name__}: {str(e)[:120]}", flush=True)
+            last = time.time()
+        time.sleep(600)
+
+
 def _player_stats_refresher():
     """Rebuild player_stats_fotmob (current-season per-player totals, ~45 throttled
     CDN calls per league) on a loop, so the profile's Total/Per-90 stat tiles stay
@@ -2465,15 +2517,10 @@ def _player_stats_refresher():
     import time
     from pipeline import load_player_stats_fotmob as ps
     PLAYER_STATS_EVERY = int(os.environ.get("ATLASTRA_PLAYER_STATS_EVERY", str(24 * 3600)))
-    time.sleep(int(os.environ.get("ATLASTRA_PLAYER_STATS_DELAY", "300")))
-    while True:
-        try:
-            with _FOTMOB_LOCK:
-                n = ps.refresh()
-            print(f"player stats refresh (FotMob): {n} player-rows", flush=True)
-        except Exception as e:                         # noqa: BLE001
-            print(f"player stats refresher: {type(e).__name__}: {str(e)[:120]}", flush=True)
-        time.sleep(PLAYER_STATS_EVERY)
+    _stats_refresh_loop("player stats", ps.refresh,
+                        ["EPL", "LALIGA", "SERIEA", "BUNDESLIGA", "LIGUE1"],
+                        PLAYER_STATS_EVERY,
+                        int(os.environ.get("ATLASTRA_PLAYER_STATS_DELAY", "300")))
 
 
 _UCL_TABLE: dict = {}          # {"at": epoch, "data": payload}
@@ -2575,15 +2622,8 @@ def _ucl_stats_refresher():
     import time
     from pipeline import load_ucl_fotmob as ucl
     UCL_STATS_EVERY = int(os.environ.get("ATLASTRA_UCL_STATS_EVERY", str(24 * 3600)))
-    time.sleep(int(os.environ.get("ATLASTRA_UCL_STATS_DELAY", "300")))
-    while True:
-        try:
-            with _FOTMOB_LOCK:
-                n = ucl.refresh()
-            print(f"UCL stats refresh (FotMob): {n} player-rows", flush=True)
-        except Exception as e:                         # noqa: BLE001
-            print(f"UCL stats refresher: {type(e).__name__}: {str(e)[:120]}", flush=True)
-        time.sleep(UCL_STATS_EVERY)
+    _stats_refresh_loop("UCL stats", ucl.refresh, ["UCL"], UCL_STATS_EVERY,
+                        int(os.environ.get("ATLASTRA_UCL_STATS_DELAY", "300")))
 
 
 # league_key -> cached Monte Carlo season-simulation result (see
