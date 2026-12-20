@@ -110,6 +110,9 @@ def backtest() -> dict:
     elo = LogisticRegression(max_iter=1000).fit(df.loc[tr, ["elo_diff"]].values, y[tr])
     eorder = [list(elo.classes_).index(c) for c in CLASSES]
     P_elo = elo.predict_proba(df.loc[te, ["elo_diff"]].values)[:, eorder]
+    # saved so live() can score the same Elo-only model on the graded live log
+    elo_lr = {"classes": [str(c) for c in elo.classes_],
+              "coef": [float(v[0]) for v in elo.coef_], "intercept": [float(v) for v in elo.intercept_]}
 
     c = Counter(y[tr])
     base = np.array([c[k] / tr.sum() for k in CLASSES])
@@ -157,6 +160,7 @@ def backtest() -> dict:
     split = Counter(yt)
     return {
         "train_through": TRAIN_THROUGH,
+        "elo_lr": elo_lr,
         "test_seasons": sorted(dft["season"].unique().tolist()),
         "n": int(len(yt)),
         "actual_split": {k: round(split[k] / len(yt) * 100, 1) for k in CLASSES},
@@ -193,6 +197,25 @@ def live(path: Path = PRED_DB) -> dict:
             P = np.array([[rows[i][a], rows[i][a + 1], rows[i][a + 2]] for i in ok], float)
             P = P / P.sum(axis=1, keepdims=True)
             out["models"].append({"model": label, **_summary(P, y[ok])})
+    # baselines on the same graded matches: Elo-only (the backtest's fitted
+    # logistic regression, applied to the Elo logged before kickoff) and always-home
+    lr = None
+    try:
+        lr = json.loads(OUT.read_text())["backtest"].get("elo_lr")
+    except (OSError, ValueError, KeyError):
+        pass
+    if lr:
+        ok = [i for i, r in enumerate(rows) if r[9] is not None and r[10] is not None]
+        if ok:
+            d = np.array([rows[i][9] - rows[i][10] for i in ok], float)[:, None]
+            z = d * np.array(lr["coef"])[None, :] + np.array(lr["intercept"])[None, :]
+            z = np.exp(z - z.max(axis=1, keepdims=True))
+            Pe = z / z.sum(axis=1, keepdims=True)
+            Pe = Pe[:, [lr["classes"].index(c) for c in CLASSES]]
+            out["models"].append({"model": "Elo only", **_summary(Pe, y[ok])})
+    P_home = np.tile([1 - 2e-3, 1e-3, 1e-3], (len(y), 1))
+    out["models"].append({"model": "Always home", **_summary(P_home, y)})
+    out["actual_split"] = {k: round(float((y == k).mean()) * 100, 1) for k in CLASSES}
     return out
 
 
