@@ -551,6 +551,11 @@ class SoccerDB:
                     toks).fetchone()
                 if row is not None:
                     return int(row[0])
+            # 5) FotMob's long forms of clubs we store short ('Leeds United' -> our
+            #    'Leeds'). Last resort only, so 'Manchester United' never gets here.
+            short = [t for t in toks if t != "united"]
+            if short and len(short) < len(toks) and (tid := self._team_id_like(" ".join(short))) is not None:
+                return tid
         return None
 
     def have_profiles(self, names: list[str]) -> set[str]:
