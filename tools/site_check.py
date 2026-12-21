@@ -143,9 +143,8 @@ def browser_sweep() -> tuple[list[str], list[dict]]:
             secs = round(time.time() - t0, 1)
             text_len = 0
             try:
-                text_len = pg.evaluate("() => { const c = document.body.cloneNode(true);"
-                                       " c.querySelectorAll('nav,aside,.sidebar,script,style').forEach(e => e.remove());"
-                                       " return c.innerText.trim().length; }")
+                text_len = pg.evaluate("() => document.body.innerText.trim().length - [...document.querySelectorAll('nav,aside,.sidebar')].filter(e => !e.parentElement.closest('nav,aside,.sidebar'))"
+                                       ".reduce((n, e) => n + e.innerText.trim().length, 0)")
                 for kind in ("coach", "nat"):          # pick up a real coach / national-team link
                     if f"{kind}.html" not in found_links:
                         href = pg.evaluate(f"() => (document.querySelector('a[href*=\"{kind}.html?id=\"]') || {{}}).getAttribute && document.querySelector('a[href*=\"{kind}.html?id=\"]').getAttribute('href')")
