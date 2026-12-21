@@ -1004,7 +1004,10 @@ def coach(coach_id: int) -> dict:
                        "active": bool(e.get("active"))})
     career.sort(key=lambda c: c["start"] or "", reverse=True)
     trophies = []
-    for t in ((d.get("trophies") or {}).get("playerTrophies") or []):
+    tr = d.get("trophies") or {}
+    # a manager's titles are under coachTrophies (playerTrophies = his playing days,
+    # empty for most coaches; it was all this read before, so every coach showed 0)
+    for t in (tr.get("coachTrophies") or []):
         for tour in (t.get("tournaments") or []):
             won = tour.get("seasonsWon") or []
             if won:
