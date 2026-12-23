@@ -20,7 +20,8 @@ player_ratings_v2) -- that's a separate, datamb/Wyscout-only pipeline (see
 common-metric `player_ratings_combined` LEAGUE scope (see
 [[combined-ucl-league-ratings]]), same as this UCL sibling feeds the UCL scope.
 
-Player match: fuzzy name match against the LATEST real domestic season's pool
+Player match: by FotMob id where an earlier season already established it
+(pipeline.load_enrich.known_fotmob_ids), else fuzzy name match against the LATEST real domestic season's pool
 (FOCUS_SEASON), per league_key, no team gate -- same production pattern
 pipeline.load_enrich already runs for the current-season FotMob enrichment
 overlay. Only players already known from a prior Top-5 season get a row; a
@@ -47,6 +48,7 @@ if __package__ in (None, ""):
 from config import DB_PATH, FOTMOB_LEAGUE_IDS, FOCUS_SEASON, DATAMB_SEASON
 from analytics.queries import connect_retry
 from pipeline.fotmob_auth import FotmobAuth
+from pipeline.load_enrich import id_conflict, known_fotmob_ids, same_person_name
 from pipeline.load_team_logos import load_team_logos
 from rapidfuzz import fuzz, process
 
@@ -167,8 +169,10 @@ def _global_pool(con) -> dict:
     return out
 
 
-def _match_league(con, league_key: str, fm_rows: list, global_pool: dict | None = None) -> list:
-    """fuzzy-match this league's FotMob rows to an existing internal player_id,
+def _match_league(con, league_key: str, fm_rows: list, global_pool: dict | None = None,
+                  known: dict | None = None, team_map: dict | None = None) -> list:
+    """match by established FotMob id first (`known`: fotmob id -> player_id), then
+    fuzzy-match this league's FotMob rows to an existing internal player_id,
     using the SAME phase1(token_sort)/phase2(token_set) pattern pipeline.load_enrich
     already runs in production for the same problem."""
     pool = con.execute(
@@ -180,13 +184,41 @@ def _match_league(con, league_key: str, fm_rows: list, global_pool: dict | None 
     if not names:
         return []
 
-    used, leftover, matched = set(), [], []
+    known = known or {}
+    id_of = {pid: fid for fid, pid in known.items()}
+    last_teams: dict = {}
+    for pid, tid in con.execute("SELECT player_id, team_id FROM player_season_stats WHERE season = ?",
+                                [FOCUS_SEASON]).fetchall():
+        last_teams.setdefault(int(pid), set()).add(int(tid))
+
+    def name_ok(r, target, i, score):
+        """A weak name match, or one onto a bare single name, needs last season's
+        club or a name that is clearly the same person's."""
+        if score >= RECOVER_THRESHOLD and (len(names[i].split()) > 1 or names[i] == target):
+            return True
+        tid = (team_map or {}).get(int(r.get("fotmob_team_id") or 0))
+        return tid in last_teams.get(ids[i], ()) or same_person_name(names[i], target)
+
+    # phase 0 stays within recently seen players, like the name phases below
+    recent = set(ids).union(*(global_pool or {}).values())
+
+    used, leftover, matched, todo = set(), [], [], []
     for pid_fm, r in fm_rows:
+        our_id = known.get(int(pid_fm))
+        if our_id in recent and our_id not in used:
+            used.add(our_id)
+            matched.append((our_id, r))
+        else:
+            todo.append((int(pid_fm), r))
+
+    for pid_fm, r in todo:
         target = _norm(r.get("player_name") or "")
         if not target:
             continue
         best = process.extractOne(target, names, scorer=fuzz.token_sort_ratio)
-        if not best or best[1] < MATCH_THRESHOLD or ids[best[2]] in used:
+        if (not best or best[1] < MATCH_THRESHOLD or ids[best[2]] in used
+                or id_conflict(pid_fm, ids[best[2]], id_of)
+                or not name_ok(r, target, best[2], best[1])):
             leftover.append((pid_fm, r, target))
             continue
         used.add(ids[best[2]])
@@ -195,10 +227,10 @@ def _match_league(con, league_key: str, fm_rows: list, global_pool: dict | None 
     cands = []
     for pid_fm, r, target in leftover:
         for i, nm in enumerate(names):
-            if ids[i] in used:
+            if ids[i] in used or id_conflict(pid_fm, ids[i], id_of):
                 continue
             score = fuzz.token_set_ratio(target, nm)
-            if score >= RECOVER_THRESHOLD:
+            if score >= RECOVER_THRESHOLD and name_ok(r, target, i, score):
                 cands.append((score, pid_fm, r, ids[i]))
     cands.sort(key=lambda c: -c[0])
     claimed = set()
@@ -218,6 +250,7 @@ def _match_league(con, league_key: str, fm_rows: list, global_pool: dict | None 
             if pid_fm in claimed:
                 continue
             hits = global_pool.get(" ".join(sorted(target.split())), set()) - used
+            hits = {h for h in hits if not id_conflict(pid_fm, h, id_of)}
             if len(hits) == 1:
                 our_id = next(iter(hits))
                 used.add(our_id)
@@ -257,7 +290,8 @@ def refresh() -> int:
             if not season_code:
                 print(f"  ! {league_key}: no current season id yet -- skipped")
                 continue
-            matched = _match_league(con, league_key, fm_rows, global_pool)
+            matched = _match_league(con, league_key, fm_rows, global_pool,
+                                    known_fotmob_ids(con, season_code), team_map)
 
             rows = []
             for our_id, r in matched:
@@ -286,6 +320,19 @@ def refresh() -> int:
                     _per90(shots, mins), _per90(key_passes, mins),
                 ))
             if rows:
+                # INSERT OR REPLACE never removes a row we no longer produce (a
+                # corrected mismatch, or a player who changed club), so drop those.
+                # A much shorter list than last time means a bad fetch: keep the old.
+                old = set(con.execute(
+                    "SELECT player_id, team_id FROM player_season_stats "
+                    "WHERE league_key = ? AND season = ?", [league_key, season_code]).fetchall())
+                stale = sorted(old - {(row[0], row[1]) for row in rows})
+                if stale and len(rows) >= 0.8 * len(old):
+                    con.executemany(
+                        "DELETE FROM player_season_stats WHERE player_id = ? AND team_id = ? "
+                        "AND league_key = ? AND season = ?",
+                        [(p, t, league_key, season_code) for p, t in stale])
+                    print(f"  {league_key}: removed {len(stale)} stale rows")
                 con.executemany(
                     "INSERT OR REPLACE INTO player_season_stats "
                     "(player_id, team_id, league_key, season, position, position_group, matches, minutes, "

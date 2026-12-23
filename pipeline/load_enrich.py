@@ -66,6 +66,53 @@ def _name_compatible(a: str, b: str) -> bool:
     return sa <= sb or sb <= sa or ta[-1] == tb[-1]
 
 
+def known_fotmob_ids(con, before_season: str) -> dict:
+    """fotmob_player_id -> player_id, as established by seasons BEFORE
+    `before_season`. Ids identify people; names don't: matching on names alone
+    handed Malaga keeper Alfonso Herrero's season to Alfonso Pedraza (listed as
+    just "Alfonso"), Sangare's to Mamadou Sarr, Lucchesi's to Lorenzo Lucca...
+
+    Only trusted links (confidence >= RECOVER_THRESHOLD) count, one id per player
+    and one player per id (most seasons, then most minutes), so an old weak match
+    neither claims a player nor blocks a better one."""
+    known, taken = {}, set()
+    for fid, pid in con.execute(
+            """SELECT fotmob_player_id, player_id FROM player_enrichment
+               WHERE season < ? AND fotmob_player_id IS NOT NULL AND match_confidence >= ?
+               GROUP BY 1, 2
+               ORDER BY count(DISTINCT season) DESC, sum(COALESCE(minutes_played, 0)) DESC, 1, 2""",
+            [before_season, RECOVER_THRESHOLD]).fetchall():
+        fid, pid = int(fid), int(pid)
+        if fid in known or pid in taken:
+            continue
+        known[fid] = pid
+        taken.add(pid)
+    return known
+
+
+def id_conflict(fid, player_id: int, id_of: dict) -> bool:
+    """True when player_id is already established under a DIFFERENT FotMob id."""
+    return player_id in id_of and id_of[player_id] != fid
+
+
+def same_person_name(ours: str, theirs: str) -> bool:
+    """Do two _norm'd names read as one person's? Stricter than the fuzzy score,
+    which gives 'Ramon Martinez' / 'Toni Martinez' 81. Used for weak matches that
+    nothing else (club, minutes) backs up."""
+    a, b = ours.split(), theirs.split()
+    if not a or not b:
+        return False
+    # one name contained in the other ('Florentino' / 'Florentino Luis'), except
+    # when OURS is the bare single name: that would swallow any namesake
+    if set(b) <= set(a) or (len(a) > 1 and set(a) <= set(b)):
+        return True
+    if len(a) == 1 or len(b) == 1:
+        return False
+    x, y = sorted((a[-1], b[-1]), key=len)
+    surname = x == y or (len(x) >= 4 and y.startswith(x))     # 'Alti' / 'Altimira'
+    return surname and fuzz.ratio(a[0], b[0]) >= 60           # 'Naif' / 'Nayef'
+
+
 def _mkrow(r, player_id, league_key, season, score):
     vals = [_val(getattr(r, c, None), c) for c in ENRICH_COLS]
     fid = int(r.fotmob_player_id) if pd.notna(r.fotmob_player_id) else None
@@ -118,33 +165,59 @@ def load_enrich() -> None:
     # Understat players per (league, season), for scoped fuzzy matching.
     us = con.execute(
         """
-        SELECT DISTINCT ps.player_id, p.player_name, ps.league_key, ps.season
+        SELECT ps.player_id, p.player_name, ps.league_key, ps.season, sum(ps.minutes) AS minutes
         FROM player_season_stats ps JOIN players p USING(player_id)
+        GROUP BY ALL
         """
     ).df()
     pools = {
         key: ([int(r.player_id) for r in g.itertuples()],
-              [_norm(r.player_name) for r in g.itertuples()])
+              [_norm(r.player_name) for r in g.itertuples()],
+              [float(r.minutes or 0) for r in g.itertuples()])
         for key, g in us.groupby(["league_key", "season"])
     }
 
     rows, matched, recovered, unmatched = [], 0, 0, 0
     for (league_key, season), grp in fot.groupby(["league_key", "season"]):
-        ids, names = pools.get((league_key, season), ([], []))
+        ids, names, mins = pools.get((league_key, season), ([], [], []))
         used, leftover = set(), []
-        # --- phase 1: high-precision token_sort match (best per FotMob row) ---
+        known = known_fotmob_ids(con, season)
+        id_of = {pid: fid for fid, pid in known.items()}
+        pool_ids = set(ids)
+
+        def weak_ok(r, target, i):
+            """A below-RECOVER_THRESHOLD name match needs similar minutes or a
+            name that is clearly the same person's."""
+            m = getattr(r, "minutes_played", None)
+            close = pd.notna(m) and abs(float(m) - mins[i]) <= max(100, 0.15 * mins[i])
+            return close or same_person_name(names[i], target)
+
+        # --- phase 0: FotMob id already established in an earlier season ---
+        todo = []
         for r in grp.itertuples():
+            fid = int(r.fotmob_player_id) if pd.notna(r.fotmob_player_id) else None
+            player_id = known.get(fid)
+            if player_id in pool_ids and player_id not in used:
+                used.add(player_id)
+                matched += 1
+                rows.append(_mkrow(r, player_id, league_key, season, 100.0))
+            else:
+                todo.append((r, fid))
+        # --- phase 1: high-precision token_sort match (best per FotMob row) ---
+        for r, fid in todo:
             target = _norm(getattr(r, "player_name", ""))
             if not target or not names:
                 unmatched += 1
                 continue
             best = process.extractOne(target, names, scorer=fuzz.token_sort_ratio)
             if not best or best[1] < MATCH_THRESHOLD:
-                leftover.append((r, target))
+                leftover.append((r, fid, target))
                 continue
             player_id = ids[best[2]]
-            if player_id in used:   # avoid two FotMob rows mapping to one player
-                leftover.append((r, target))
+            # one FotMob row per player, and never a player known under another id
+            if (player_id in used or id_conflict(fid, player_id, id_of)
+                    or (best[1] < RECOVER_THRESHOLD and not weak_ok(r, target, best[2]))):
+                leftover.append((r, fid, target))
                 continue
             used.add(player_id)
             matched += 1
@@ -154,9 +227,9 @@ def load_enrich() -> None:
         # name forms, e.g. 'Ezri Konsa' <-> 'Ezri Konsa Ngoyo'). Globally assign
         # by descending score so the strongest pairing wins each contested id. ---
         cands = []
-        for r, target in leftover:
+        for r, fid, target in leftover:
             for i, ut in enumerate(names):
-                if ids[i] in used:
+                if ids[i] in used or id_conflict(fid, ids[i], id_of):
                     continue
                 score = fuzz.token_set_ratio(target, ut)
                 if score >= RECOVER_THRESHOLD and _name_compatible(target, ut):

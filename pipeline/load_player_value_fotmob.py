@@ -68,6 +68,10 @@ def refresh(force: bool = False, limit: int | None = None) -> int:
     con = duckdb.connect(str(DB_PATH))
     con.execute(SCHEMA)
     con.execute("ALTER TABLE player_value_fotmob ADD COLUMN IF NOT EXISTS birth_date VARCHAR")
+    # an id that changed was a corrected mismatch: the stored value is someone else's
+    due = "" if force else f"""HAVING max(v.fetched_at) IS NULL
+            OR max(v.fetched_at) < now() - INTERVAL {MAX_AGE_DAYS} DAY
+            OR max(v.fotmob_player_id) <> max(e.fotmob_player_id)"""
     todo = con.execute(f"""
         WITH want AS (
             SELECT DISTINCT player_id FROM player_ratings_combined WHERE season = ?
@@ -76,8 +80,8 @@ def refresh(force: bool = False, limit: int | None = None) -> int:
         FROM want w JOIN player_enrichment e ON e.player_id = w.player_id
         LEFT JOIN player_value_fotmob v ON v.player_id = w.player_id
         WHERE e.fotmob_player_id IS NOT NULL
-          {"" if force else f"AND (v.fetched_at IS NULL OR v.fetched_at < now() - INTERVAL {MAX_AGE_DAYS} DAY)"}
-        GROUP BY w.player_id ORDER BY w.player_id""", [DATAMB_SEASON]).fetchall()
+        GROUP BY w.player_id {due}
+        ORDER BY w.player_id""", [DATAMB_SEASON]).fetchall()
     con.close()                            # don't hold the warehouse during the HTTP loop
     if limit:
         todo = todo[:limit]
