@@ -87,6 +87,7 @@ const card = (p) => `
     <div class="nm">${p.player}${hlBadge(p.player)}</div>
     <div class="sub">${crestHTML(p.team_logo, 'crest-sm')}${p.team} · ${p.position}</div>
     <span class="cls">${p.classification ?? ''}</span>
+    ${p.rank_label ? `<div class="prank">${p.rank_label}</div>` : ''}
     ${p.minutes != null ? `<div class="pmeta">${p.age != null ? `Age ${p.age} · ` : ''}${p.minutes.toLocaleString()} min${p.confidence ? ` · <span class="conf-dot conf-${p.confidence.level.toLowerCase()}" title="${p.confidence.level} confidence rating">${p.confidence.level}</span>` : ''}${p.role ? `<br>${p.role}` : ''}</div>` : ''}
     <div class="row">
       <div class="x"><span>Goals</span><b>${p.goals ?? '—'}</b></div>

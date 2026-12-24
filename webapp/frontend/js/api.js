@@ -885,6 +885,6 @@ function playerRow(p, { chip, arrow, value } = {}) {
     : `<span>${value ?? p.rating}</span>`;
   return `<div class="prow" onclick="location.href='${pHref(p.player)}'"><span class="rk">${p.rank}</span>
     <span class="pic" title="${p.player}">${avatarHTML(p.photo, p.player)}</span>
-    <span><div class="nm">${p.player}${hlBadge(p.player)}</div><div class="sub">${crestHTML(p.team_logo, 'crest-sm')}${p.team} · ${p.position}</div></span>
+    <span><div class="nm">${p.player}${hlBadge(p.player)}</div><div class="sub">${crestHTML(p.team_logo, 'crest-sm')}${p.team} · ${p.rank_label || p.position}</div></span>
     <span class="end">${end}</span></div>`;
 }

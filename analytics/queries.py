@@ -305,6 +305,13 @@ POS_GROUP_LABEL = {"ST": "strikers", "W": "wingers", "AM": "attacking midfielder
                    "CM": "central midfielders", "DM": "defensive midfielders",
                    "FB": "full-backs", "CB": "centre-backs", "GK": "goalkeepers"}
 RATING_METRIC_LABEL = {
+    "np_goals": "Goals (no penalties)", "np_xg": "Expected goals (no penalties)",
+    "xa": "Expected assists (xA)", "tackles_padj": "Tackles (possession-adjusted)",
+    "interceptions_padj": "Interceptions (possession-adjusted)",
+    "recoveries_padj": "Recoveries (possession-adjusted)",
+    "progressive_passes_per_90": "Progressive passes",
+    "progressive_carries_per_90": "Progressive carries",
+    "aerial_duels_won_pct": "Aerial duels won", "goals_prevented_per_90": "Goals prevented",
     "goals": "Goals", "assists": "Assists", "xg": "Expected goals (xG)", "shots": "Shots",
     "chances_created": "Chances created", "big_chances_created": "Big chances created",
     "dribbles_completed": "Dribbles completed", "tackles": "Tackles",
@@ -321,6 +328,16 @@ RATING_TIERS = [("Best In Position", "#1 rated player in the position group"),
 def _ord(n: int) -> str:
     n = int(n)
     return f"{n}{'th' if 11 <= n % 100 <= 13 else {1: 'st', 2: 'nd', 3: 'rd'}.get(n % 10, 'th')}"
+
+
+def rank_label(rank, size, group) -> str | None:
+    """'7th of 121 central midfielders'. A rating only says how good someone is next to
+    players in the same position, so it's always shown with the group it belongs to."""
+    if rank is None or size is None or pd.isna(rank) or pd.isna(size) or group not in POS_GROUP_LABEL:
+        return None
+    r = int(rank)
+    suf = "th" if 10 <= r % 100 <= 20 else {1: "st", 2: "nd", 3: "rd"}.get(r % 10, "th")
+    return f"{r:,}{suf} of {int(size):,} {POS_GROUP_LABEL[group]}"
 
 
 def rating_confidence(scope: str, minutes) -> dict | None:
@@ -674,14 +691,6 @@ class SoccerDB:
         if not best:
             return None
         rating, cls = int(best[1]), best[2]
-        # apply the same manual WC rating override the directory uses, so the profile
-        # gauge matches — and recompute the classification band from the new rating.
-        ov = self._WC_RATING_OVERRIDE.get(nm[0].lower()) or self._WC_RATING_OVERRIDE.get(best[0].lower())
-        if ov is not None:
-            rating = int(ov)
-            cls = ("World-Class" if rating >= 90 else "Elite" if rating >= 80
-                   else "Above Average" if rating >= 65 else "Average" if rating >= 50
-                   else "Below Average")
         return {"rating": rating, "classification": cls,
                 "apps": _i(best[3]), "minutes": _i(best[4]), "edition": edition}
 
@@ -1197,7 +1206,10 @@ class SoccerDB:
         df = self.con.execute("""
             SELECT pl.player_name AS player, f.team,
                    COALESCE(f.detailed_position, f.main_position, pl.position_group) AS position,
-                   c.rating, pe.fpid
+                   c.rating, pe.fpid, c.rank_in_group, c.position_group AS grp,
+                   (SELECT count(*) FROM player_ratings_combined g
+                    WHERE g.season = c.season AND g.scope = c.scope
+                      AND g.position_group = c.position_group) AS group_size
             FROM player_ratings_combined c
             JOIN players pl USING(player_id)
             LEFT JOIN v_player_profile_full f ON f.player_id = c.player_id
@@ -1209,6 +1221,7 @@ class SoccerDB:
         """, [season, min_minutes, limit]).df()
         return [{"rank": i + 1, "player": r.player, "team": r.team,
                  "position": r.position, "rating": int(r.rating),
+                 "rank_label": rank_label(r.rank_in_group, r.group_size, r.grp),
                  "photo": self.player_photo(r.fpid), "team_logo": self.team_logo(r.team)}
                 for i, r in enumerate(df.itertuples())]
 
@@ -2525,8 +2538,7 @@ class SoccerDB:
 
     def _tactics_squad_national(self, team: str) -> list[dict]:
         """National-team squad for the Tactics Lab, from the latest World Cup's
-        wc_player_stats (coarse G/D/M/F positions; the engine maps those to slots).
-        Rating uses the same manual WC override the WC directory shows."""
+        wc_player_stats (coarse G/D/M/F positions; the engine maps those to slots)."""
         row = self.con.execute("SELECT max(season) FROM wc_player_stats").fetchone()
         season = row[0] if row and row[0] else None
         if season is None:
@@ -2539,13 +2551,12 @@ class SoccerDB:
             WHERE season = ? AND lower(team) = lower(?) AND atlas_rating IS NOT NULL
             ORDER BY atlas_rating DESC LIMIT 26
         """, [season, team]).df()
-        ov = self._WC_RATING_OVERRIDE
         out = []
         for r in df.itertuples():
             mins = r.minutes or 1
             def p90(v):
                 return round((v or 0) / mins * 90, 3)
-            rating = int(ov.get(str(r.player).lower(), r.atlas_rating))
+            rating = int(r.atlas_rating)
             out.append({
                 "player": r.player, "position": r.position, "rating": rating,
                 "minutes": _i(r.minutes), "photo": self.player_photo(r.player_id),
@@ -2643,7 +2654,11 @@ class SoccerDB:
         df = self.con.execute("""
             SELECT r.player_id, pl.player_name AS player, v.team, t.league_key,
                    r.position_group, f.detailed_position, r.rating, r.classification,
-                   r.minutes, r.rank_in_group, COALESCE(date_sub('year', TRY_CAST(b.date_of_birth AS DATE), current_date), b.fotmob_age) AS age, b.nationality,
+                   r.minutes, r.rank_in_group,
+                   (SELECT count(*) FROM player_ratings_combined g
+                    WHERE g.season = r.season AND g.scope = r.scope
+                      AND g.position_group = r.position_group) AS group_size,
+                   COALESCE(date_sub('year', TRY_CAST(b.date_of_birth AS DATE), current_date), b.fotmob_age) AS age, b.nationality,
                    a.archetype AS role, a.fit AS role_fit,
                    v.goals, v.assists, pe.fpid
             FROM player_ratings_combined r
@@ -2693,6 +2708,7 @@ class SoccerDB:
             "position": r.detailed_position if isinstance(r.detailed_position, str) else r.position_group,
             "position_group": r.position_group, "role": r.role if isinstance(r.role, str) else None,
             "rating": _i(r.rating), "classification": r.classification,
+            "rank_label": rank_label(r.rank_in_group, r.group_size, r.position_group),
             "confidence": rating_confidence("league", r.minutes),
             "minutes": _i(r.minutes), "age": _i(r.age),
             "market_value_eur": None if pd.isna(r.market_value_eur) else float(r.market_value_eur),
@@ -2933,12 +2949,6 @@ class SoccerDB:
     # frontend position group -> SofaScore position-group code (wc_player_stats.position)
     _WC_GROUP = {"FWD": "F", "MID": "M", "DEF": "D", "GK": "G"}
     _WC_POS_LABEL = {"G": "GK", "D": "DEF", "M": "MID", "F": "FWD"}
-    # artificial World Cup rating overrides (player name lower-cased -> rating).
-    # Applied at read time so they reorder the grid and survive WC data refreshes.
-    _WC_RATING_OVERRIDE = {"ousmane dembélé": 88, "bradley barcola": 78,
-                           "dayot upamecano": 76, "william saliba": 74,
-                           "jules koundé": 70, "lucas digne": 56, "pedri": 68}
-
     def _wc_photo(self, name):
         """FotMob photo for a WC player whose name doesn't join the players table
         directly — resolve via the fuzzy find_player_id (the same resolver the card's
@@ -2957,19 +2967,13 @@ class SoccerDB:
         [[wc-rating-engine]]), shown with their tournament goals & assists. National
         teams carry a flag (country code from wc_standings) instead of a club crest.
         Photos are name-matched to a FotMob club photo (fuzzy fallback for names the
-        players table stores differently). `_WC_RATING_OVERRIDE` artificially boosts
-        selected players' ratings."""
+        players table stores differently)."""
         row = self.con.execute("SELECT max(season) FROM wc_player_stats").fetchone()
         season = row[0] if row and row[0] else None
         if season is None:
             return []
-        # rating override as a SQL CASE so ORDER BY / LIMIT see the boosted value
-        ov = self._WC_RATING_OVERRIDE
-        ov_case = "".join(" WHEN lower(p.player) = ? THEN ?" for _ in ov)
-        rating_sql = f"CASE{ov_case} ELSE p.atlas_rating END" if ov else "p.atlas_rating"
-        ov_params = [v for name, r in ov.items() for v in (name, r)]
         where = ["p.season = ?", "p.atlas_rating IS NOT NULL"]
-        params = ov_params + [season, season]          # CASE, then w.season (JOIN), p.season
+        params = [season, season]          # w.season (JOIN), p.season
         if group and group != "all" and group in self._WC_GROUP:
             where.append("p.position = ?")
             params.append(self._WC_GROUP[group])
@@ -2978,7 +2982,7 @@ class SoccerDB:
             params.append(search)
         params.append(limit)
         df = self.con.execute(f"""
-            SELECT p.player, p.team, p.position, {rating_sql} AS rating,
+            SELECT p.player, p.team, p.position, p.atlas_rating AS rating,
                    p.atlas_class AS classification, p.goals, p.assists, w.cc, pe.fpid
             FROM wc_player_stats p
             LEFT JOIN (SELECT DISTINCT team, cc FROM wc_standings WHERE season = ?) w
@@ -2995,11 +2999,10 @@ class SoccerDB:
         for r in df.itertuples():
             fpid = None if pd.isna(r.fpid) else int(r.fpid)
             photo = self.player_photo(fpid) if fpid else self._wc_photo(r.player)
-            boosted = r.player.lower() in self._WC_RATING_OVERRIDE
             out.append({"player": r.player, "team": r.team,
                         "position": self._WC_POS_LABEL.get(r.position, r.position),
                         "rating": _i(r.rating),
-                        "classification": self._tier(_i(r.rating)) if boosted else r.classification,
+                        "classification": r.classification,
                         "cc": None if pd.isna(r.cc) else r.cc, "market_value_eur": None,
                         "goals": _i(r.goals), "assists": _i(r.assists), "photo": photo})
         return out
@@ -4556,7 +4559,7 @@ class SoccerDB:
         try:
             r = self.con.execute("""
                 SELECT c.rating, c.classification, c.minutes, c.rank_in_group,
-                       c.position_group, c.raw_rating, c.season_factor,
+                       c.position_group, c.season_factor,
                        c.league_adj, c.rating_unadj,
                        (SELECT count(*) FROM player_ratings_combined g WHERE g.season = c.season
                           AND g.scope = c.scope AND g.position_group = c.position_group)
@@ -4571,7 +4574,7 @@ class SoccerDB:
             return {"available": False}
         if not r or not rows:
             return {"available": False}
-        rating, cls, mins, rank, grp, raw, sf, ladj, unadj, n = r
+        rating, cls, mins, rank, grp, sf, ladj, unadj, n = r
         return {
             "available": True, "player": name, "season": season,
             "season_label": _fmt_season(season), "scope": scope,
@@ -4585,7 +4588,6 @@ class SoccerDB:
             # top end, so a 2.2-point shift can move an 82 by only 1)
             "league_adj": None if ladj is None or abs(ladj) < 0.05 or unadj is None else {
                 "points": _i(rating) - _i(unadj), "unadjusted": _i(unadj)},
-            "override": ({"computed": _i(raw)} if raw is not None and _i(raw) != _i(rating) else None),
             "stats": [{"metric": m, "label": RATING_METRIC_LABEL.get(m, m), "per90": bool(p90),
                        "lower_better": bool(lb), "weight": round(float(w) * 100),
                        "value": None if v is None else round(float(v), 2),
@@ -4628,23 +4630,17 @@ class SoccerDB:
         # League + UCL ratings (common-metric, comparable; see rate_combined.py)
         cr_sql = """
             SELECT c.scope, c.rating, c.classification, c.percentile, c.minutes,
-                   CASE WHEN c.raw_rating IS NULL OR c.raw_rating = c.rating
-                        THEN c.rank_in_group END AS rank_in_group, c.position_group,
+                   c.rank_in_group, c.position_group,
                    (SELECT count(*) FROM player_ratings_combined g
                     WHERE g.season = c.season AND g.scope = c.scope
                       AND g.position_group = c.position_group) AS group_size
             FROM player_ratings_combined c WHERE c.player_id = ? AND c.season = ?"""
-        try:
-            cr = self.con.execute(cr_sql, [pid, season]).df()
-        except duckdb.Error:          # table built before raw_rating existed (pre-refresh)
-            cr = self.con.execute(cr_sql.replace(
-                "CASE WHEN c.raw_rating IS NULL OR c.raw_rating = c.rating\n"
-                "                        THEN c.rank_in_group END", "c.rank_in_group"),
-                [pid, season]).df()
+        cr = self.con.execute(cr_sql, [pid, season]).df()
         ratings = {r.scope: {"rating": _i(r.rating), "classification": r.classification,
                              "percentile": _i(r.percentile), "minutes": _i(r.minutes),
                              "rank": _i(r.rank_in_group), "group_size": _i(r.group_size),
                              "position_group": r.position_group,
+                             "rank_label": rank_label(r.rank_in_group, r.group_size, r.position_group),
                              "confidence": rating_confidence(r.scope, r.minutes)}
                    for r in cr.itertuples()}
         # World Cup rating, when the selected season is a WC year and the player
@@ -4752,15 +4748,9 @@ class SoccerDB:
         if len(prog):
             match = prog[prog["season"] == season]
             team = (match.iloc[-1]["team"] if len(match) else prog.iloc[-1]["team"])
-        # rank-in-group + percentile (player_ratings_v2 is datamb-name keyed; bridge
-        # via player_profile_metrics which carries both datamb name and player_id)
-        ctx = self.con.execute("""
-            SELECT r.rank_in_group, r.percentile FROM player_ratings_v2 r
-            JOIN (SELECT DISTINCT player, player_id FROM player_profile_metrics) m
-              ON m.player = r.player AND r.position_group = (
-                 SELECT position_group FROM player_profile_metrics WHERE player_id = ? LIMIT 1)
-            WHERE m.player_id = ? LIMIT 1
-        """, [pid, pid]).fetchone()
+        # the headline: the League rating of the season being viewed, with ITS rank and
+        # percentile, so the number, rank and gauge can't disagree
+        head = ratings.get("league") or {}
         bio = self.con.execute(
             "SELECT nationality, country_code, date_of_birth, fotmob_age "
             "FROM player_bio WHERE player_id=?", [pid]).fetchone()
@@ -4812,9 +4802,8 @@ class SoccerDB:
             "country_code": bio[1] if bio else None,
             "date_of_birth": bio[2] if bio else None,
             "market_value_eur": prof["market_value_eur"],
-            "rating": prof["rating"], "classification": prof["classification"],
-            "rank_in_group": ctx[0] if ctx else None,
-            "percentile": round(ctx[1]) if ctx and ctx[1] is not None else None,
+            "rating": head.get("rating"), "classification": head.get("classification"),
+            "rank_in_group": head.get("rank"), "percentile": head.get("percentile"),
             "ratings": ratings,  # {"league": {...}, "ucl": {...}}  common-metric
             "avg_rating": avg_rating,  # FotMob/SofaScore average match rating (all comps)
             # tiles_live signals the live-vs-biweekly-snapshot distinction described
@@ -4970,7 +4959,10 @@ class SoccerDB:
                        COALESCE(f.detailed_position, f.main_position) AS position,
                        COALESCE(c.rating, f.rating) AS rating,
                        COALESCE(c.classification, f.classification) AS classification,
-                       f.market_value_eur
+                       f.market_value_eur, c.rank_in_group, c.position_group,
+                       (SELECT count(*) FROM player_ratings_combined g
+                        WHERE g.season = c.season AND g.scope = c.scope
+                          AND g.position_group = c.position_group) AS group_size
                 FROM v_player_profile_full f JOIN players pl ON pl.player_id = f.player_id
                 LEFT JOIN player_ratings_combined c
                        ON c.player_id = f.player_id AND c.scope = 'league' AND c.season = ?
@@ -5005,6 +4997,7 @@ class SoccerDB:
                 "position": h[2] if h else groups.get(pid),
                 "rating": _i(h[3]) if h else None,
                 "classification": h[4] if h else None,
+                "rank_label": rank_label(h[6], h[8], h[7]) if h else None,
                 "market_value_eur": None if (not h or pd.isna(h[5])) else float(h[5]),
                 "country_code": bio[0] if bio else None,
                 "photo": self.player_photo(fpid[0] if fpid else None),
@@ -5297,13 +5290,14 @@ class SoccerDB:
         stats = [{"code": self._AXIS_CODE.get(a["axis"], a["axis"][:3].upper()),
                   "label": a["axis"], "value": int(a["value"])} for a in radar[:5]]
         ratings = p.get("ratings") or {}
-        card_rating = ((ratings.get("league") or {}).get("rating")
-                       or (ratings.get("ucl") or {}).get("rating") or p.get("rating"))
+        src = next((ratings[k] for k in ("league", "ucl") if (ratings.get(k) or {}).get("rating")), {})
+        card_rating = src.get("rating") or p.get("rating")
         arch = p.get("archetype") or {}
         return {"available": True, "name": p["name"],
                 "position": p.get("detailed_position") or p.get("position_group"),
                 "team": p.get("team"), "nationality": p.get("nationality"),
                 "rating": int(card_rating) if card_rating else None,
+                "rank_label": src.get("rank_label"),
                 "composite": p.get("rating"), "classification": p.get("classification"),
                 "archetype": arch.get("archetype"), "fit": arch.get("fit"),
                 "photo": p.get("photo"), "market_value_eur": p.get("market_value_eur"),
@@ -6055,11 +6049,15 @@ class SoccerDB:
         for r in df.itertuples():
             out.setdefault(r.position_group, []).append(
                 {"age": int(r.age), "delta": round(float(r.mean_delta), 2), "n": int(r.n)})
-        # the peak is where the curve last crosses from gaining to losing
+        # the peak is the age where the accumulated change is highest. (It used to be the
+        # last crossing from gain to loss, which one thin age group can move by a decade.)
         peaks = {}
         for grp, pts in out.items():
-            cross = [p["age"] for p, q in zip(pts, pts[1:]) if p["delta"] >= 0 > q["delta"]]
-            peaks[grp] = cross[-1] if cross else None
+            total, best, peaks[grp] = 0.0, 0.0, None
+            for p in pts:
+                total += p["delta"]
+                if total > best:
+                    best, peaks[grp] = total, p["age"]
         return {"available": True, "curves": out, "peaks": peaks,
                 "model": self._trajectory_meta()}
 

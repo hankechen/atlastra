@@ -225,10 +225,9 @@ def _local_report(d: dict) -> str:
     if not tr:
         tr = ["Limited multi-season history available for a firm trajectory read."]
 
-    # ---- verdict ---- blend the composite with the position-fair league rating so
-    # players the datamb composite undersells (low-volume CBs, etc.) aren't penalised.
+    # ---- verdict ---- from the League rating (the site's one number)
     lg_r = lg["rating"] if lg else None
-    r = round((rating + lg_r) / 2) if (rating and lg_r) else (rating or lg_r or 0)
+    r = lg_r or rating or 0
     if r >= 88:
         tier = "an elite, first-choice signing for any side at the highest level"
     elif r >= 80:

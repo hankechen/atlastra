@@ -90,13 +90,18 @@ function draw(d, img) {
   ctx.fillText(nm, W / 2, 250);
   // club · nation
   ctx.fillStyle = '#aeb6c6'; ctx.font = '600 13px Inter';
-  ctx.fillText([d.team, d.nationality].filter(Boolean).join('  ·  '), W / 2, 272);
+  ctx.fillText([d.team, d.nationality].filter(Boolean).join('  ·  '), W / 2, 271);
+  // what the number is measured against: ratings only compare within a position
+  if (d.rank_label) {
+    fitFont(d.rank_label, W - 44, 13, '800');
+    ctx.fillStyle = t.a; ctx.fillText(d.rank_label, W / 2, 291);
+  }
 
   // archetype badge
   if (d.archetype) {
     const txt = d.fit ? `${d.archetype} · ${d.fit}%` : d.archetype;
     ctx.font = '700 12px Inter';
-    const bw = Math.min(W - 48, ctx.measureText(txt).width + 30), bx = (W - bw) / 2, by = 286;
+    const bw = Math.min(W - 48, ctx.measureText(txt).width + 30), bx = (W - bw) / 2, by = d.rank_label ? 301 : 286;
     rr(bx, by, bw, 26, 13);
     ctx.fillStyle = 'rgba(255,255,255,.05)'; ctx.fill();
     ctx.strokeStyle = t.frame; ctx.globalAlpha = .55; ctx.lineWidth = 1.2; ctx.stroke(); ctx.globalAlpha = 1;
@@ -104,7 +109,7 @@ function draw(d, img) {
   }
 
   // stat rows
-  let y = 336;
+  let y = d.rank_label ? 344 : 336;
   const x0 = 36, x1 = W - 36, trkA = 92, trkB = W - 92;
   for (const s of d.stats) {
     ctx.textAlign = 'left'; ctx.fillStyle = '#cfd6e6'; ctx.font = '800 13px Inter';
@@ -117,7 +122,7 @@ function draw(d, img) {
     const fg = ctx.createLinearGradient(trkA, 0, trkA + fw, 0);
     fg.addColorStop(0, t.a2); fg.addColorStop(1, t.a);
     rr(trkA, y - 3, fw, 6, 3); ctx.fillStyle = fg; ctx.fill();
-    y += 24;
+    y += d.rank_label ? 22 : 24;
   }
 
   // footer brand
@@ -174,7 +179,7 @@ document.getElementById('sh').onclick = () => {
   if (!current) return;
   canvas.toBlob(async (b) => {
     const file = new File([b], `${current.name}_atlastra.png`, { type: 'image/png' });
-    const data = { files: [file], title: `${current.name} — Atlastra card`, text: `${current.name} · ${current.rating} · ${current.archetype || ''}` };
+    const data = { files: [file], title: `${current.name} — Atlastra card`, text: `${current.name} · ${current.rating}${current.rank_label ? ` (${current.rank_label})` : ''} · ${current.archetype || ''}` };
     if (navigator.canShare && navigator.canShare({ files: [file] })) {
       try { await navigator.share(data); return; } catch { /* fall through */ }
     }

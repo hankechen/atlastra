@@ -7,6 +7,10 @@ player at their MAIN position (datamb's index decides it). datamb's six buckets
 map to the spec's eight position groups; the merged "CM" bucket is sub-classified
 into DM / CM / AM by stat profile (terciles of an attack-minus-defence index).
 
+NOT the displayed rating: the site's one number is the League rating in
+pipeline.rate_combined. This engine supplies the metric vectors behind the profile's
+strengths / weaknesses and radar (pipeline.profile); its own 0-99 stays internal.
+
 Pipeline (per position group):
   1. metrics are taken from datamb's per-90 / % columns as-is (already per-90)
   2. z = clip((x-mu)/sigma, -3, 3) within group; sign-flipped for "lower is better"
@@ -40,13 +44,6 @@ warnings.filterwarnings("ignore")
 
 K = 600                       # shrinkage constant (step 4)
 RATING_VERSION = "v2-datamb"
-
-# Manual rating overrides (hacks), keyed by (player, team) -> rating. These pin a
-# player's final rating regardless of the formula -- use sparingly. Rank and
-# classification within the group are recomputed to stay consistent.
-RATING_OVERRIDES = {
-    ("J. Bellingham", "Real Madrid"): 83,   # reputation override (down statistical season)
-}
 
 # --- metric -> datamb column expression -------------------------------------
 # Each metric is sum(sign * column). Proxies and (inv) noted in METRIC_NOTES.
@@ -220,24 +217,13 @@ def _split_cm(cm: pd.DataFrame) -> pd.Series:
     return diff.apply(lambda d: "AM" if d >= hi else ("DM" if d <= lo else "CM"))
 
 
-def _is_rate(expr) -> bool:
-    """A %/rate metric (e.g. pass_completion_pct) -- has no cumulative version."""
-    return all(c.endswith("_pct") for c, _ in expr)
-
-
 def _rate_group(df: pd.DataFrame, group: str) -> pd.DataFrame:
     vec = _norm_weights(VECTORS[group])
     mins = pd.to_numeric(df["minutes_played"], errors="coerce").fillna(0)
-    # step 2-3: composite. Counting metrics blend 50% per-90 + 50% cumulative
-    # (season total = per90 * minutes/90), so the rating rewards both rate and
-    # volume; rate/% metrics have no cumulative form and use the per-90 z alone.
+    # step 2-3: composite, per-90 / % only (minutes are handled by the shrinkage alone)
     C = pd.Series(0.0, index=df.index)
     for _, expr, w, inv in vec:
-        s90 = _metric_series(df, expr)
-        if _is_rate(expr):
-            z = _zscore(s90)
-        else:
-            z = 0.5 * _zscore(s90) + 0.5 * _zscore(s90 * mins / 90.0)
+        z = _zscore(_metric_series(df, expr))
         C = C + w * (-z if inv else z)
     # step 4: minutes shrinkage
     lam = mins / (mins + K)
@@ -328,20 +314,6 @@ def rate(season: str = DATAMB_SEASON, min_minutes: int = MIN_MINUTES_FOR_RATING)
         return grp
     out["detailed_position"] = [_detail(g, p, t) for g, p, t
                                 in zip(out["position_group"], out["player"], out["team"])]
-
-    # apply manual rating overrides, then recompute rank + classification per group
-    if RATING_OVERRIDES:
-        for (pl, tm), rv in RATING_OVERRIDES.items():
-            mask = (out["player"] == pl) & (out["team"] == tm)
-            if mask.any():
-                out.loc[mask, "rating"] = rv
-            else:
-                print(f"  override: no match for {pl} / {tm}")
-        out = out.sort_values(["position_group", "rating", "composite_adj"],
-                              ascending=[True, False, False]).reset_index(drop=True)
-        out["rank_in_group"] = out.groupby("position_group").cumcount() + 1
-        out["classification"] = [_classify(r, k) for r, k in
-                                 zip(out["rating"], out["rank_in_group"])]
 
     # weights table (renormalised, with mapping) for transparency
     wrows = []

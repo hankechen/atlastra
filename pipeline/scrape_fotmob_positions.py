@@ -20,12 +20,12 @@ import warnings
 import pandas as pd
 
 try:
-    from config import FOTMOB_LEAGUE_IDS, RAW_DIR, FOCUS_SEASON, fotmob_season
+    from config import DATAMB_SEASON, FOTMOB_LEAGUE_IDS, RAW_DIR, fotmob_season
     from pipeline.fotmob_auth import FotmobAuth
 except ModuleNotFoundError:  # pragma: no cover
     from pathlib import Path
     sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
-    from config import FOTMOB_LEAGUE_IDS, RAW_DIR, FOCUS_SEASON, fotmob_season
+    from config import DATAMB_SEASON, FOTMOB_LEAGUE_IDS, RAW_DIR, fotmob_season
     from pipeline.fotmob_auth import FotmobAuth
 
 warnings.filterwarnings("ignore")
@@ -41,7 +41,7 @@ def _team_ids(auth: FotmobAuth, league_id: int, season: str) -> dict:
     return {t["id"]: t["name"] for t in table}
 
 
-def scrape(season: str = FOCUS_SEASON) -> None:
+def scrape(season: str = DATAMB_SEASON) -> None:
     auth = FotmobAuth()
     rows = []
     for lk, lid in FOTMOB_LEAGUE_IDS.items():
@@ -76,6 +76,8 @@ def scrape(season: str = FOCUS_SEASON) -> None:
                                      "position_ids_desc", "nationality", "country_code",
                                      "age", "date_of_birth", "league_key", "season"])
     df = df.drop_duplicates("fotmob_player_id")
+    if len(df) < 1500:          # ~96 squads: a partial scrape must not replace a good file
+        raise SystemExit(f"only {len(df)} players scraped -- keeping the existing file")
     FOTMOB_RAW.mkdir(parents=True, exist_ok=True)
     path = FOTMOB_RAW / f"positions_{season}.parquet"
     df.to_parquet(path, index=False)

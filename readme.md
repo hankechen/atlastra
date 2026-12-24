@@ -25,7 +25,7 @@ Phase One use cases are live in a web UI (**Atlastra**), alongside the following
 12. **Live Win Probability** — on any match under way, 1X2 updated from the score and the clock, with the swing through the match drawn as a curve. Goals do not arrive evenly — the last quarter of an hour carries nearly twice the goals of the first — so a lead is worth more at 80' than at 20'. Validated at half-time against 10,955 historical matches: 0.844 log loss and 59% top-pick against 1.060 and 47% for the same model before kick-off, calibrated to within two points at every confidence level.
 13. **Measured Roles** — where a player actually stands, clustered from ~10k player-seasons of positional heatmaps rather than read off his listed position (`tools/roles.py`). Surfaces the players being used somewhere other than their label says — wingers playing as wing-backs, centre-backs playing full-back. The clusters are fitted on 2020-23 and hold on 2023-26 with under 4% drift, and what they do *not* support is written down too: DM and CM are one cluster, and no wide-midfield role separates at any k.
 14. **Match Predictions** — 1X2 win probabilities from Atlastra's own fitted goals model: each squad is scored into attack/midfield/defence/goalkeeping strength and run through the same Poisson core the Tactics Lab uses (estimated on 3,358 real team-matches, validated on three full seasons). Falls back to a form-and-ranking model where squad data is too thin — national teams, and clubs outside our player coverage. Updates live as a match progresses.
-15. **Custom Rating System** — a position-weighted composite player rating + classification, plus separate common-metric **League** and **Champions League** ratings (back-filled across 12 seasons) shown as dual gauges.
+15. **Custom Rating System** — a position-weighted composite player rating + classification, built per 90 from non-penalty chance quality, creation, progression and possession-adjusted defending, shrunk by minutes and adjusted for league strength. The **League** rating is the headline everywhere (gauge, rank, percentile); a **Champions League** rating uses the same formula. No hand-set ratings. Central midfielders keep an earlier version of the formula (raw goals, assists and tackles, half per 90 and half season total).
 16. **Rankings & Awards** — per-position top-20 (League / UCL scope toggle) and the best individual seasons of all time (Combined / League / UCL).
 17. **National Teams** — every national team with roster, recent results/fixtures, and a latest starting XI; match heroes link through to team pages.
 18. **Per-season analysis** — a season selector on the player profile, percentile radars, SofaScore heatmaps, and a "Former Players" directory of notable ex-top-5 stars.
@@ -55,13 +55,13 @@ Phase One use cases are live in a web UI (**Atlastra**), alongside the following
     that happened; this projects where a player's rating goes **next** season, from twelve seasons of
     the top-5 panel (11,713 season-to-season transitions). Two heads, because "how good will he be" and
     "will he still be here" are different questions: a projection with an error bar, and the odds he is
-    still a top-5 regular at all. Held out on 3,639 projections it had never seen, it lands within
-    **8.42 rating points against 9.51** for assuming no change at all — 11.4% skill over persistence,
-    beating it in every held-out season — and calls the direction right **69%** of the time on players
+    still a top-5 regular at all. Held out on 3,641 projections it had never seen, it lands within
+    **8.78 rating points against 10.19** for assuming no change at all — 13.9% skill over persistence,
+    beating it in every held-out season — and calls the direction right **68.5%** of the time on players
     who actually moved. The availability head separates 0.795 AUC. The error bar is fitted rather than flat — two quantile models,
     conformalized on a calibration season — so it widens where the model knows less and leans the way
-    the risk does. A flat ±sd covered 83% of weak players and only 73% of strong ones; the fitted
-    interval runs 76–82% across the range and contained the eventual rating 78% of the time overall
+    the risk does. A flat ±sd covers 82% of weak players and 76% of strong ones; the fitted
+    interval runs at 81% across the range and contained the eventual rating 81% of the time overall
     against a nominal 80%. Shown on the profile with the drivers behind it, and as a
     **Risers & Fallers** board with breakout candidates and the **measured aging curve** by position.
     Trained on transitions through 2021/22 and scored blind on 2022/23–2024/25 against the only
@@ -113,8 +113,8 @@ Phase One use cases are live in a web UI (**Atlastra**), alongside the following
     the venue, the player's recent minutes and his form (`ml/train_match_contribution.py`, 711,663
     player-fixtures). Modelled over the whole window grid — every club match in a player's spell,
     appeared or not — so rotation and injury are inside the number rather than a caveat beside it.
-    Trained through 2022/23 and scored on the seasons after: **AUC 0.79 against 0.65** for ranking by
-    season rating, and of the three players it flags per fixture **34.3% deliver, against 23.3%** for
+    Trained through 2022/23 and scored on the seasons after: **AUC 0.79 against 0.61** for ranking by
+    season rating, and of the three players it flags per fixture **32.7% deliver, against 18.1%** for
     naming the top-rated three. The probabilities are calibrated, not indicative — each band lands
     within a point or two of its own number across the held-out seasons.
 

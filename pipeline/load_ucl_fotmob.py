@@ -66,10 +66,16 @@ _STAT_FILES = {
     "saves": ("saves", True),
     "clean_sheet": ("clean_sheet", False),
     "goals_conceded_inside_the_box": ("goals_conceded", True),
+    "goals_prevented": ("_goals_prevented", False),
+    "expected_assists": ("expected_assists", False),
 }
+# read off another stat's SubStatValue rather than a list of their own
+_SUB_STATS = {"goals": "penalty_goals"}
+# columns SofaScore's schema doesn't have
+_NEW_COLS = {"goals_prevented": "DOUBLE", "expected_assists": "DOUBLE"}
 
 COLS = ["season", "competition", "sofascore_player_id", "player_name", "team_name",
-        "appearances", "minutes_played", *_STAT_FILES.keys(), "data_source"]
+        "appearances", "minutes_played", *_STAT_FILES.keys(), *_SUB_STATS.values(), "data_source"]
 
 
 def _cdn_stat_list(league_id: int, season_id: str, stat_key: str) -> list:
@@ -114,7 +120,8 @@ def fetch_rows() -> list:
             continue
         rows[pid] = {"player_name": item.get("ParticipantName"), "team_name": item.get("TeamName"),
                      "appearances": item.get("MatchesPlayed") or 0, "minutes_played": item.get("StatValue") or 0,
-                     **{f: (None if f == "rating" else 0.0) for f in _STAT_FILES}}
+                     **{f: (None if f in ("rating", "goals_prevented") else 0.0) for f in _STAT_FILES},
+                     **{f: 0.0 for f in _SUB_STATS.values()}}
     for field, (stat_key, per90) in _STAT_FILES.items():
         time.sleep(RATE_LIMIT_SEC)
         try:
@@ -135,13 +142,15 @@ def fetch_rows() -> list:
                 mins = item.get("MinutesPlayed") or rows[pid].get("minutes_played") or 0
                 val = round(val * mins / 90, 2) if mins else 0.0
             rows[pid][field] = val
+            if field in _SUB_STATS:
+                rows[pid][_SUB_STATS[field]] = item.get("SubStatValue") or 0.0
 
     out = []
     for pid, r in rows.items():
         out.append((
             season_code, "UCL", pid, r.get("player_name"), r.get("team_name"),
             r.get("appearances"), r.get("minutes_played"),
-            *[r.get(f) for f in _STAT_FILES], "fotmob",
+            *[r.get(f) for f in _STAT_FILES], *[r.get(f) for f in _SUB_STATS.values()], "fotmob",
         ))
     return out
 
@@ -152,6 +161,8 @@ def refresh() -> int:
     con = connect_retry(DB_PATH, read_only=False)
     try:
         con.execute("ALTER TABLE ucl_player_stats ADD COLUMN IF NOT EXISTS data_source VARCHAR")
+        for col, typ in _NEW_COLS.items():
+            con.execute(f"ALTER TABLE ucl_player_stats ADD COLUMN IF NOT EXISTS {col} {typ}")
         con.execute("UPDATE ucl_player_stats SET data_source = 'sofascore' WHERE data_source IS NULL")
         if rows:
             season_code = rows[0][0]

@@ -140,9 +140,13 @@ def _players(season_id, season, finished_ids=None):
             if v is not None and per90 and mins:
                 v = v * mins / 90.0
             p[field] = v
+            if field == "goals":                     # the goals list's sub-value = penalties
+                p["penalty_goals"] = row.get("SubStatValue") or 0
             p["minutes"] = max(p.get("minutes") or 0, mins)
             p["appearances"] = p.get("appearances") or row.get("MatchesPlayed")
     stats = list(merged.values())
+    for p in stats:                                  # before rating: both are rating inputs
+        p["pass_accuracy_pct"], p["duels_won_pct"], _ = pd_map.get(p["player_id"], (None,) * 3)
     rated = rate_wc.compute(stats)
     rows = []
     for p in stats:

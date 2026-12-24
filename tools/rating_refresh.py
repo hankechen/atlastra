@@ -99,6 +99,9 @@ STEPS = [
                                        # SofaScore's loader builds (data_source='fotmob' scoped delete
                                        # + insert) -- historical seasons untouched. Must run before
                                        # build_views, which rebuilds the UCL<->player_id crosswalk.
+    ["pipeline.load_fotmob_positions"],  # player_position from this season's squads (scraped in
+                                       # PRE_STEPS); was never refreshed, so transfers and role
+                                       # changes kept last season's position (Adeyemi, 2026-12-24)
     ["pipeline.rate"],                # player_ratings_v2, rating_weights (the PRIMARY engine --
                                        # datamb-only, config.DATAMB_SEASON, see the 2026-10-03 fix note
                                        # at the top of this file)
@@ -118,6 +121,10 @@ STEPS = [
                                        # whatever load_ucl_fotmob just wrote)
     ["pipeline.rate_combined"],       # player_ratings_combined -- league AND UCL scope both refresh now
 ]
+
+# Network only, no database: run while the site is still up. Not fatal -- on failure the
+# loader above just reuses the last good file.
+PRE_STEPS = [["pipeline.scrape_fotmob_positions"]]   # ~100 pages, 2 s apart
 
 
 def _log(msg: str) -> None:
@@ -176,7 +183,7 @@ def main() -> int:
     if args.dry_run:
         print(f"Last successful run: {days:.1f} days ago (gate: {MIN_DAYS}).")
         print("Would run:" if (args.force or days >= MIN_DAYS) else "Would SKIP (too soon):")
-        for s in STEPS:
+        for s in PRE_STEPS + STEPS:
             print(f"  - python -m {' '.join(s)}")
         return 0
 
@@ -185,6 +192,8 @@ def main() -> int:
         return 0
 
     _log(f"=== biweekly rating refresh starting (last ok {days:.1f}d ago) ===")
+    for step in PRE_STEPS:
+        _run_step(step)
     _service("stop")
     ok = True
     try:

@@ -21,11 +21,11 @@ import pandas as pd
 from pipeline.profile import _datamb_to_understat   # datamb-name -> Understat player_id
 
 try:
-    from config import DB_PATH, FOCUS_SEASON, RAW_DIR
+    from config import DATAMB_SEASON, DB_PATH, FOCUS_SEASON, RAW_DIR
 except ModuleNotFoundError:  # pragma: no cover
     from pathlib import Path
     sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
-    from config import DB_PATH, FOCUS_SEASON, RAW_DIR
+    from config import DATAMB_SEASON, DB_PATH, FOCUS_SEASON, RAW_DIR
 
 FOTMOB_RAW = RAW_DIR.parent / "fotmob"
 
@@ -41,11 +41,9 @@ RW, LW = {83, 88, 92}, {96, 105, 106, 107}
 GENERIC_W = {87}
 ST = {104, 114, 115}
 
-# Manual overrides for any remaining obvious FotMob mis-tags, keyed by FotMob
-# player name -> (group, side). An explicit CM/DM here is authoritative (the
-# rating engine's _final honours it), bypassing datamb's tercile CM/DM split.
-#   Jude Bellingham: FotMob's primary tag is CAM (->AM) and datamb's terciles
-#   call him DM; he plays as a box-to-box CM, so pin it. See [[positions-use-fotmob]].
+# Manual overrides, keyed by FotMob player name -> (group, side). Everyone else follows
+# FotMob. Bellingham: FotMob lists AM first, CM second; kept at CM by the owner's decision
+# (2026-12-24). Keep this list to deliberate decisions like that one.
 OVERRIDES: dict = {"Jude Bellingham": ("CM", None)}
 
 # FotMob positionIdsDesc text token -> (rating group, side). PRIMARY (first) token
@@ -89,18 +87,26 @@ def _desc_group_side(desc, posids):
     return _fm_group_side(posids)
 
 
-def load_fotmob_positions(season: str = FOCUS_SEASON) -> None:
-    path = FOTMOB_RAW / f"positions_{season}.parquet"
-    if not path.exists():
+def load_fotmob_positions(season: str = DATAMB_SEASON) -> None:
+    """Current season's squads first; players no longer in a Top-5 squad keep their
+    position (and bio) from the previous season's file."""
+    prev = f"{int(season[:2]) - 1:02d}{int(season[2:]) - 1:02d}"
+    files = [pd.read_parquet(p) for s_ in (season, prev)
+             if (p := FOTMOB_RAW / f"positions_{s_}.parquet").exists()]
+    if not files:
         print("No FotMob positions file -- run scrape_fotmob_positions. Skipping.")
         return
-    pos = pd.read_parquet(path)
+    pos = pd.concat(files, ignore_index=True)
+    # a squad row with no position must not hide the older file's real one
+    pos = pos[pos["position_ids"].fillna("").ne("") | pos["position_ids_desc"].notna()]
+    pos = pos.drop_duplicates("fotmob_player_id")          # newest file wins
     con = duckdb.connect(str(DB_PATH))
 
-    # fotmob_player_id -> Understat player_id (via the FotMob enrichment join)
+    # fotmob_player_id -> Understat player_id, newest season's link first
     emap = con.execute(
-        "SELECT DISTINCT fotmob_player_id, player_id FROM player_enrichment "
-        "WHERE source='fotmob' AND season=? AND fotmob_player_id IS NOT NULL", [season]).df()
+        "SELECT fotmob_player_id, arg_max(player_id, season) AS player_id FROM player_enrichment "
+        "WHERE source='fotmob' AND season >= ? AND fotmob_player_id IS NOT NULL GROUP BY 1",
+        [prev]).df()
     fm = pos.merge(emap, on="fotmob_player_id")
     desc_col = fm["position_ids_desc"] if "position_ids_desc" in fm.columns \
         else pd.Series([None] * len(fm), index=fm.index)
@@ -119,7 +125,13 @@ def load_fotmob_positions(season: str = FOCUS_SEASON) -> None:
     datamb = con.execute(
         "SELECT DISTINCT player, team_within_selected_timeframe AS team "
         "FROM player_wyscout WHERE season=?", [season]).df()
-    xwalk = _datamb_to_understat(con, list(zip(datamb["player"], datamb["team"])), season)
+    pairs = list(zip(datamb["player"], datamb["team"]))
+    xwalk = _datamb_to_understat(con, pairs, season)
+    # same fallback as profile.py: early in a season some players only link via last year
+    left = [pr for pr in pairs if pr not in xwalk]
+    if left:
+        taken = set(xwalk.values())
+        xwalk.update({k: v for k, v in _datamb_to_understat(con, left, prev).items() if v not in taken})
     pid_to_pair = {}
     for (name, team), pid in xwalk.items():
         pid_to_pair.setdefault(pid, (name, team))

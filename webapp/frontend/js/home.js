@@ -228,7 +228,7 @@ async function heroFeature(ranks) {
   const rating = lg.rating ?? pick.rating, cls = lg.classification || '';
   if (!radar.length) return;
   el.href = '/player.html?name=' + encodeURIComponent(pick.player);
-  el.innerHTML = `<div class="hf-k">Featured player</div>
+  el.innerHTML = `<div class="hf-k">${lg.rank_label || 'Featured player'}</div>
     <div class="hf-head"><div class="photo">${avatarHTML(pick.photo, pick.player)}</div>
       <div><div class="hf-nm">${pick.player}</div><div class="hf-sub">${pick.team} · ${pick.position}</div></div>
       <div class="hf-rt"><b>${rating}</b><span>${cls || 'League rating'}</span></div></div>

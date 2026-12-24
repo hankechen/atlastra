@@ -157,6 +157,7 @@ function drawTable(d) {
   // a "header" stat block: rating, classification, market value
   const meta = [
     ['Rating', d.players.map(p => p.rating ?? '—'), true],
+    ['Rank in position', d.players.map(p => p.rank_label ?? '—'), false],
     ['Classification', d.players.map(p => p.classification ?? '—'), false],
     ['Market Value', d.players.map(p => eurM(p.market_value_eur)), false],
   ].map(([label, vals]) => statRow(label, vals.map(v => ({ v })), null)).join('');

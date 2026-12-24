@@ -166,7 +166,7 @@ async function load(name, careerStat = 'xa', season = null) {
     } else {
       banner.hidden = false;
       banner.innerHTML = `Showing <b>${selLabel}</b> stats. Radar, strengths &amp; weaknesses, ` +
-        `composite rating, archetype &amp; signature actions reflect <b>${p.pinned_season}</b> ` +
+        `archetype &amp; signature actions reflect <b>${p.pinned_season}</b> ` +
         `(latest season with a big enough sample).`;
       setText('radarNote', 'Compared to same position in Top-5 leagues · ' + p.pinned_season + ' (latest)');
       setText('simNote', 'By statistical profile · ' + p.pinned_season + ' (latest)');
@@ -178,13 +178,13 @@ async function load(name, careerStat = 'xa', season = null) {
     setText('simNote', 'By statistical profile · ' + p.pinned_season + ' (latest)');
     if (p.hist_level === 'archived') {         // last season's full analysis (snapshot)
       banner.innerHTML = `Showing <b>${selLabel}</b>. Stats, League/UCL ratings, radar, ` +
-        `strengths &amp; weaknesses are for this season. Composite rating, archetype &amp; ` +
+        `strengths &amp; weaknesses are for this season. Archetype &amp; ` +
         `signature actions reflect <b>${p.pinned_season}</b> (latest).`;
       setText('radarNote', 'Compared to same position in Top-5 leagues · ' + selLabel);
     } else if (p.hist_level === 'reduced') {
       banner.innerHTML = `Showing <b>${selLabel}</b>. Stats, League/UCL ratings, radar, ` +
         `strengths &amp; weaknesses and heatmap are for this season (radar uses a reduced ` +
-        `metric set). Composite rating, archetype &amp; signature actions reflect ` +
+        `metric set). Archetype &amp; signature actions reflect ` +
         `<b>${p.pinned_season}</b> (latest).`;
       setText('radarNote', 'Same position · ' + selLabel + ' · reduced metric set');
     } else {                                   // 'none' (pre-2020/21)
@@ -337,7 +337,7 @@ async function load(name, careerStat = 'xa', season = null) {
       const c = r.confidence;
       el.insertAdjacentHTML('afterend', `<div class="rg-sub">
         <span class="conf conf-${c.level.toLowerCase()}" title="Based on ${Number(r.minutes).toLocaleString()} minutes. Ratings are pulled toward average until a player has a real sample: high confidence from ${c.high_at.toLocaleString()} min.">${c.level} confidence</span>
-        ${r.rank ? `<span class="rk">#${r.rank} of ${r.group_size}</span>` : ''}</div>`);
+        ${r.rank_label ? `<span class="rk" title="Rated only against players in the same position">${r.rank_label}</span>` : ''}</div>`);
     };
     sub('cLeague', lg); sub('cUcl', ucl);
     setupRatingExplain(p.name, p.season, { league: lg, ucl });
@@ -1129,10 +1129,9 @@ function setupRatingExplain(name, season, have) {
     const tabs = scopes.length > 1 ? `<div class="rx-tabs">${scopes.map((s) =>
       `<button type="button" data-s="${s}" class="${s === scope ? 'on' : ''}">${s === 'ucl' ? 'UCL' : 'League'}</button>`).join('')}</div>` : '';
     box.innerHTML = `${tabs}
-      <p class="rx-lead">${e.override ? 'On these stats alone: ' : `<b>${e.rating}</b> = `}rank <b>#${e.rank}</b> of ${e.group_size} ${esc(e.group_label)}
+      <p class="rx-lead"><b>${e.rating}</b> = rank <b>#${e.rank}</b> of ${e.group_size} ${esc(e.group_label)}
         in ${e.scope === 'ucl' ? 'the Champions League' : 'the top-5 leagues'}, ${esc(e.season_label)}.
         Each stat below is compared only with other ${esc(e.group_label)} (min. ${e.min_minutes} min), weighted for the position, and summed.</p>
-      ${e.override ? `<p class="rx-note">The ${e.rating} shown is set by hand: the stats alone give <b>${e.override.computed}</b>. The shared stat set under-rates some players (e.g. defenders on dominant teams who rarely need to make tackles).</p>` : ''}
       <div class="rx-wrap"><table class="rx-t"><thead><tr><th>Stat</th><th>Weight</th><th>Value</th><th title="Percentile among ${esc(e.group_label)}">Pctl</th><th>Effect</th></tr></thead><tbody>
       ${e.stats.map((s) => {
         const w = Math.round(Math.abs(s.contrib || 0) / maxAbs * 100);
@@ -1144,7 +1143,7 @@ function setupRatingExplain(name, season, have) {
       <p class="rx-foot"><b>${esc(c.level)} confidence</b> · ${Number(e.minutes).toLocaleString()} minutes.
         Small samples are pulled toward the group average (this one keeps ${Math.round((c.factor || 0) * 100)}% of its raw score),
         so a hot half-season can't top the chart on its own. High confidence from ${(c.high_at || 0).toLocaleString()} min.
-        Counting stats blend per-90 rate and season total 50/50.</p>
+        Counting stats are per 90 minutes, and penalties are not counted.</p>
       ${e.league_adj ? `<p class="rx-foot"><b>League adjustment ${e.league_adj.points > 0 ? '+' : e.league_adj.points < 0 ? '−' : '±'}${Math.abs(e.league_adj.points)}:</b> the same player rates differently depending on the league (measured from 921 moves between the top five leagues), so ratings are adjusted to make leagues comparable. Without it: ${e.league_adj.unadjusted}. <a href="/blogpost.html?slug=what-a-league-move-does-to-a-players-rating">How we measured it</a></p>` : ''}
       ${e.season_factor ? `<p class="rx-foot"><b>Season in progress:</b> the average ${e.scope === 'ucl' ? 'UCL' : 'league'} player has played well short of a full season, so every rating this season is spread ${Math.round((1 - e.season_factor) * 100)}% closer to average than a completed season's would be. This fades out as the season fills in.</p>` : ''}
       <p class="rx-foot">Tiers: ${e.tiers.map((t) => `${esc(t.label)} (${esc(t.range)})`).join(' · ')}.</p>`;

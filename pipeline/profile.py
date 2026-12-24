@@ -330,6 +330,14 @@ def build_profiles(season: str = DATAMB_SEASON,
     con.execute("CREATE TABLE player_tendencies AS SELECT * FROM tout")
     con.execute("CREATE INDEX IF NOT EXISTS idx_tend ON player_tendencies(player_id)")
 
+    # The rating shown is the League rating (pipeline.rate_combined), the site's one
+    # number. That step runs after this one, so on a brand-new warehouse give the view
+    # an empty table to bind to.
+    con.execute("""CREATE TABLE IF NOT EXISTS player_ratings_combined(
+        player_id BIGINT, season VARCHAR, scope VARCHAR, position_group VARCHAR,
+        minutes INTEGER, rating INTEGER, rank_in_group INTEGER, percentile DOUBLE,
+        classification VARCHAR)""")
+
     # Summary view: top strengths (by percentile), weaknesses & improvements
     # (improvements = weaknesses ordered by metric weight) per player.
     con.execute(f"""
@@ -346,7 +354,7 @@ def build_profiles(season: str = DATAMB_SEASON,
         )
         SELECT
             s.player_id, r.season, r.player, r.team, r.position_group,
-            r.detailed_position, r.rating, r.rank_in_group, r.classification,
+            r.detailed_position, c.rating, c.rank_in_group, c.classification,
             string_agg(CASE WHEN s.strong_rk <= {TOP_N} AND s.label='strength'
                        THEN s.metric_label END, ', ' ORDER BY s.strong_rk) AS strengths,
             string_agg(CASE WHEN s.weak_rk <= {TOP_N} AND s.label='weakness'
@@ -357,8 +365,10 @@ def build_profiles(season: str = DATAMB_SEASON,
         JOIN player_ratings_v2 r
           ON r.season = s.season AND r.player = s.player
          AND r.position_group = s.position_group AND r.team = s.team
+        LEFT JOIN player_ratings_combined c
+          ON c.player_id = s.player_id AND c.season = s.season AND c.scope = 'league'
         GROUP BY s.player_id, r.season, r.player, r.team, r.position_group,
-                 r.detailed_position, r.rating, r.rank_in_group, r.classification
+                 r.detailed_position, c.rating, c.rank_in_group, c.classification
     """)
 
     # Unified profile (use case 3): position + market value + career + SWOT,
