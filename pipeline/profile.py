@@ -250,7 +250,7 @@ def build_profiles(season: str = DATAMB_SEASON,
     print(f"  datamb->understat: {df['player_id'].notna().sum()}/{len(df)} players linked to player_id")
 
     # overlay FotMob position (same rule as rate.py) so SWOT pools match the
-    # ratings; datamb only decides DM vs CM. See positions-use-fotmob.
+    # ratings; datamb only splits DM/CM where FotMob has no label. See positions-use-fotmob.
     df["datamb_group"] = df["position_group"]
     try:
         pp = con.execute("SELECT player_id, fotmob_group FROM player_position").df()
@@ -260,7 +260,6 @@ def build_profiles(season: str = DATAMB_SEASON,
 
     def _final(player_id, dg):
         fm = fmg.get(player_id)
-        # CM/DM authoritative only via a manual override (see load_fotmob_positions).
         if fm in ("GK", "CB", "ST", "AM", "W", "FB", "CM", "DM"):
             return fm
         if fm == "CMID":

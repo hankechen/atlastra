@@ -236,7 +236,8 @@ def _load_panel(con) -> pd.DataFrame:
         ORDER BY r.player_id, r.season
     """).df()
     df["dob"] = pd.to_datetime(df["dob"], errors="coerce")
-    return df
+    # completed seasons only: the live one is rated too, but it isn't a season to learn from
+    return df[df["season"].isin(ALL_SEASONS)].reset_index(drop=True)
 
 
 def _build(df: pd.DataFrame) -> pd.DataFrame:

@@ -31,8 +31,16 @@ def main() -> None:
     print(f"rated {len(rated)}/{len(player_stats)} players (>= {rate_wc.MIN_MINUTES} min)")
 
     con = duckdb.connect(str(DB_PATH))
-    con.execute("UPDATE wc_player_stats SET atlas_rating = NULL, atlas_class = NULL")
-    rows = [(v["rating"], v["classification"], season, pid) for (season, pid), v in rated.items()]
+    # an edition refreshed from FotMob (load_wc_fotmob) carries FotMob ids, which this
+    # SofaScore cache can't match: leave it alone rather than blank its ratings
+    have = set(con.execute("SELECT season, player_id FROM wc_player_stats").fetchall())
+    seasons = sorted({s for s, _ in rated if sum(k in have for k in rated if k[0] == s)
+                      >= 0.5 * sum(k[0] == s for k in rated)})
+    print(f"editions updated: {', '.join(seasons) or 'none'}")
+    con.execute("UPDATE wc_player_stats SET atlas_rating = NULL, atlas_class = NULL "
+                "WHERE list_contains(?, season)", [seasons])
+    rows = [(v["rating"], v["classification"], season, pid)
+            for (season, pid), v in rated.items() if season in seasons]
     con.executemany(
         "UPDATE wc_player_stats SET atlas_rating = ?, atlas_class = ? "
         "WHERE season = ? AND player_id = ?", rows)

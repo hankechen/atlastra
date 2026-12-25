@@ -272,8 +272,8 @@ def rate(season: str = DATAMB_SEASON, min_minutes: int = MIN_MINUTES_FOR_RATING)
         df.loc[cm_mask, "datamb_group"] = _split_cm(df[cm_mask]).values
 
     # position comes from FotMob (player_position); datamb only decides DM vs CM.
-    # See positions-use-fotmob: FotMob is authoritative for GK/CB/FB/ST/AM/W; the
-    # central-mid band ('CMID') falls back to datamb's DM/CM split (AM -> CM).
+    # See positions-use-fotmob: FotMob is authoritative for every group; only a
+    # midfielder it gives no label ('CMID') uses datamb's DM/CM split (AM -> CM).
     try:
         pp = con.execute("SELECT datamb_player, datamb_team, fotmob_group, side "
                          "FROM player_position WHERE datamb_player IS NOT NULL").df()
@@ -284,8 +284,6 @@ def rate(season: str = DATAMB_SEASON, min_minutes: int = MIN_MINUTES_FOR_RATING)
 
     def _final(player, team, dg):
         fm = fmg.get((player, team))                 # keyed by (name, team)
-        # CM/DM are authoritative only as a manual override (DESC_TO_GROUP emits
-        # CMID for FotMob's own CM/DM tags, so these come from OVERRIDES).
         if fm in ("GK", "CB", "ST", "AM", "W", "FB", "CM", "DM"):
             return fm
         if fm == "CMID":

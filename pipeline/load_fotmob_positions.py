@@ -4,10 +4,9 @@ datamb only has coarse buckets and mis-splits CM/DM/AM). Maps FotMob's primary
 positionId to a rating group + side, joined to the Understat player_id, into the
 `player_position` table that the rating engines read.
 
-FotMob is authoritative for GK/CB/FB(LB/RB)/ST/AM/W(LW/RW); for the central-mid
-band ('CMID') it returns CMID and the rating engine defers the DM-vs-CM call to
-datamb (which does separate holders from box-to-box, if imperfectly). See
-[[positions-use-fotmob]].
+FotMob's first-listed position is authoritative for every group, DM vs CM included.
+Only a midfielder with position ids but no text label gets 'CMID', which leaves the
+DM-vs-CM call to the rating engine's stats split. See [[positions-use-fotmob]].
 
 Runs BEFORE rate (needs only player_enrichment + the FotMob positions parquet +
 the datamb<->Understat name crosswalk). Safe with no scrape file (no-ops).
@@ -35,7 +34,7 @@ FOTMOB_RAW = RAW_DIR.parent / "fotmob"
 GK = {11}
 CB = {31, 34, 35, 36, 39}
 RB, LB = {32, 33, 71}, {37, 38, 79}
-CMID = {64, 65, 66, 72, 73, 74, 75, 76, 77, 78}          # central mid (DM vs CM -> datamb)
+CMID = {64, 65, 66, 72, 73, 74, 75, 76, 77, 78}          # central mid, no text label (DM vs CM -> datamb)
 AM = {82, 84, 85, 86, 103}
 RW, LW = {83, 88, 92}, {96, 105, 106, 107}
 GENERIC_W = {87}
@@ -43,18 +42,20 @@ ST = {104, 114, 115}
 
 # Manual overrides, keyed by FotMob player name -> (group, side). Everyone else follows
 # FotMob. Bellingham: FotMob lists AM first, CM second; kept at CM by the owner's decision
-# (2026-12-24). Keep this list to deliberate decisions like that one.
-OVERRIDES: dict = {"Jude Bellingham": ("CM", None)}
+# (2026-12-24). Manzambi: FotMob lists CDM first, then CAM and LW, but he plays as an AM/LW
+# (owner's correction, 2026-12-24). Keep this list to deliberate decisions like that one.
+OVERRIDES: dict = {"Jude Bellingham": ("CM", None), "Johan Manzambi": ("AM", None)}
 
 # FotMob positionIdsDesc text token -> (rating group, side). PRIMARY (first) token
 # is the main position. This is FotMob's own labelling, so it's authoritative --
 # the numeric-id map above was wrong for several ids (e.g. 105 is ST not LW, 103
-# is RW not AM), which mis-tagged Dembélé/Diomande etc. CM/DM both -> CMID so the
-# rating engine keeps deferring that split to datamb. See [[positions-use-fotmob]].
+# is RW not AM), which mis-tagged Dembélé/Diomande etc. CDM/CM used to be merged and
+# re-split by how much defending a player's stats show, which put holding midfielders of
+# high-possession teams (Rodri) in with the CMs; changed 2026-12-24.
 DESC_TO_GROUP = {
     "GK": ("GK", None), "CB": ("CB", None),
     "RB": ("FB", "R"), "LB": ("FB", "L"), "RWB": ("FB", "R"), "LWB": ("FB", "L"),
-    "DM": ("CMID", None), "CM": ("CMID", None),
+    "CDM": ("DM", None), "DM": ("DM", None), "CM": ("CM", None),
     "RM": ("W", "R"), "LM": ("W", "L"), "RW": ("W", "R"), "LW": ("W", "L"),
     "CAM": ("AM", None), "AM": ("AM", None),
     "ST": ("ST", None), "CF": ("ST", None),

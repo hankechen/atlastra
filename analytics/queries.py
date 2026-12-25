@@ -330,14 +330,20 @@ def _ord(n: int) -> str:
     return f"{n}{'th' if 11 <= n % 100 <= 13 else {1: 'st', 2: 'nd', 3: 'rd'}.get(n % 10, 'th')}"
 
 
-def rank_label(rank, size, group) -> str | None:
-    """'7th of 121 central midfielders'. A rating only says how good someone is next to
-    players in the same position, so it's always shown with the group it belongs to."""
-    if rank is None or size is None or pd.isna(rank) or pd.isna(size) or group not in POS_GROUP_LABEL:
+# who a rating is ranked against: central and defensive midfielders share one pool
+RATING_POOL_LABEL = {**POS_GROUP_LABEL, "CM": "midfielders", "DM": "midfielders"}
+
+
+def rank_label(rank, size, group, role=None) -> str | None:
+    """'7th of 121 centre-backs', or 'Ball-winner · 7th of 199 midfielders'. A rating only
+    says how good someone is next to the players he was rated against, so it's always shown
+    with that group (and, for a midfielder, the job he was mostly rated on)."""
+    if rank is None or size is None or pd.isna(rank) or pd.isna(size) or group not in RATING_POOL_LABEL:
         return None
     r = int(rank)
     suf = "th" if 10 <= r % 100 <= 20 else {1: "st", 2: "nd", 3: "rd"}.get(r % 10, "th")
-    return f"{r:,}{suf} of {int(size):,} {POS_GROUP_LABEL[group]}"
+    label = f"{r:,}{suf} of {int(size):,} {RATING_POOL_LABEL[group]}"
+    return f"{role} · {label}" if isinstance(role, str) and role else label
 
 
 def rating_confidence(scope: str, minutes) -> dict | None:
@@ -1206,10 +1212,8 @@ class SoccerDB:
         df = self.con.execute("""
             SELECT pl.player_name AS player, f.team,
                    COALESCE(f.detailed_position, f.main_position, pl.position_group) AS position,
-                   c.rating, pe.fpid, c.rank_in_group, c.position_group AS grp,
-                   (SELECT count(*) FROM player_ratings_combined g
-                    WHERE g.season = c.season AND g.scope = c.scope
-                      AND g.position_group = c.position_group) AS group_size
+                   c.rating, pe.fpid, c.rank_in_group, c.position_group AS grp, c.role AS mid_role,
+                   c.group_size
             FROM player_ratings_combined c
             JOIN players pl USING(player_id)
             LEFT JOIN v_player_profile_full f ON f.player_id = c.player_id
@@ -1221,7 +1225,7 @@ class SoccerDB:
         """, [season, min_minutes, limit]).df()
         return [{"rank": i + 1, "player": r.player, "team": r.team,
                  "position": r.position, "rating": int(r.rating),
-                 "rank_label": rank_label(r.rank_in_group, r.group_size, r.grp),
+                 "rank_label": rank_label(r.rank_in_group, r.group_size, r.grp, r.mid_role),
                  "photo": self.player_photo(r.fpid), "team_logo": self.team_logo(r.team)}
                 for i, r in enumerate(df.itertuples())]
 
@@ -1283,7 +1287,7 @@ class SoccerDB:
     # in the order the Rankings page shows them.
     POSITION_RANK_GROUPS = [
         ("ST", "Strikers"), ("W", "Wingers"), ("AM", "Attacking Mids"),
-        ("CM", "Central Mids"), ("DM", "Defensive Mids"),
+        ("MID", "Midfielders"),       # CM + DM: rated in one pool
         ("FB", "Full-backs"), ("CB", "Centre-backs"), ("GK", "Goalkeepers"),
     ]
 
@@ -1295,8 +1299,10 @@ class SoccerDB:
         season = season or self._rating_season(scope)
         df = self.con.execute("""
             WITH r AS (
-                SELECT c.player_id, c.position_group AS grp, c.rating, c.classification,
-                       row_number() OVER (PARTITION BY c.position_group
+                SELECT c.player_id, c.rating, c.classification,
+                       CASE WHEN c.position_group IN ('CM', 'DM') THEN 'MID'
+                            ELSE c.position_group END AS grp,
+                       row_number() OVER (PARTITION BY grp
                            ORDER BY c.rating DESC, c.percentile DESC) AS rn
                 FROM player_ratings_combined c
                 WHERE c.scope = ? AND c.season = ?)
@@ -2654,10 +2660,8 @@ class SoccerDB:
         df = self.con.execute("""
             SELECT r.player_id, pl.player_name AS player, v.team, t.league_key,
                    r.position_group, f.detailed_position, r.rating, r.classification,
-                   r.minutes, r.rank_in_group,
-                   (SELECT count(*) FROM player_ratings_combined g
-                    WHERE g.season = r.season AND g.scope = r.scope
-                      AND g.position_group = r.position_group) AS group_size,
+                   r.minutes, r.rank_in_group, r.role AS mid_role,
+                   r.group_size,
                    COALESCE(date_sub('year', TRY_CAST(b.date_of_birth AS DATE), current_date), b.fotmob_age) AS age, b.nationality,
                    a.archetype AS role, a.fit AS role_fit,
                    v.goals, v.assists, pe.fpid
@@ -2708,7 +2712,7 @@ class SoccerDB:
             "position": r.detailed_position if isinstance(r.detailed_position, str) else r.position_group,
             "position_group": r.position_group, "role": r.role if isinstance(r.role, str) else None,
             "rating": _i(r.rating), "classification": r.classification,
-            "rank_label": rank_label(r.rank_in_group, r.group_size, r.position_group),
+            "rank_label": rank_label(r.rank_in_group, r.group_size, r.position_group, r.mid_role),
             "confidence": rating_confidence("league", r.minutes),
             "minutes": _i(r.minutes), "age": _i(r.age),
             "market_value_eur": None if pd.isna(r.market_value_eur) else float(r.market_value_eur),
@@ -4560,9 +4564,8 @@ class SoccerDB:
             r = self.con.execute("""
                 SELECT c.rating, c.classification, c.minutes, c.rank_in_group,
                        c.position_group, c.season_factor,
-                       c.league_adj, c.rating_unadj,
-                       (SELECT count(*) FROM player_ratings_combined g WHERE g.season = c.season
-                          AND g.scope = c.scope AND g.position_group = c.position_group)
+                       c.league_adj, c.rating_unadj, c.role, c.role_mix,
+                       c.group_size
                 FROM player_ratings_combined c
                 WHERE c.player_id = ? AND c.season = ? AND c.scope = ?""",
                 [pid, season, scope]).fetchone()
@@ -4574,13 +4577,13 @@ class SoccerDB:
             return {"available": False}
         if not r or not rows:
             return {"available": False}
-        rating, cls, mins, rank, grp, sf, ladj, unadj, n = r
+        rating, cls, mins, rank, grp, sf, ladj, unadj, role, role_mix, n = r
         return {
             "available": True, "player": name, "season": season,
             "season_label": _fmt_season(season), "scope": scope,
             "rating": _i(rating), "classification": cls, "minutes": _i(mins),
             "rank": _i(rank), "group_size": _i(n), "position_group": grp,
-            "group_label": POS_GROUP_LABEL.get(grp, grp),
+            "group_label": RATING_POOL_LABEL.get(grp, grp), "role": role, "role_mix": role_mix,
             "min_minutes": RATING_MIN_MIN[scope],
             "confidence": rating_confidence(scope, mins),
             "season_factor": None if sf is None or sf >= 0.999 else round(float(sf), 2),
@@ -4630,17 +4633,16 @@ class SoccerDB:
         # League + UCL ratings (common-metric, comparable; see rate_combined.py)
         cr_sql = """
             SELECT c.scope, c.rating, c.classification, c.percentile, c.minutes,
-                   c.rank_in_group, c.position_group,
-                   (SELECT count(*) FROM player_ratings_combined g
-                    WHERE g.season = c.season AND g.scope = c.scope
-                      AND g.position_group = c.position_group) AS group_size
+                   c.rank_in_group, c.position_group, c.role,
+                   c.group_size
             FROM player_ratings_combined c WHERE c.player_id = ? AND c.season = ?"""
         cr = self.con.execute(cr_sql, [pid, season]).df()
         ratings = {r.scope: {"rating": _i(r.rating), "classification": r.classification,
                              "percentile": _i(r.percentile), "minutes": _i(r.minutes),
                              "rank": _i(r.rank_in_group), "group_size": _i(r.group_size),
                              "position_group": r.position_group,
-                             "rank_label": rank_label(r.rank_in_group, r.group_size, r.position_group),
+                             "role": r.role if isinstance(r.role, str) else None,
+                             "rank_label": rank_label(r.rank_in_group, r.group_size, r.position_group, r.role),
                              "confidence": rating_confidence(r.scope, r.minutes)}
                    for r in cr.itertuples()}
         # World Cup rating, when the selected season is a WC year and the player
@@ -4960,9 +4962,7 @@ class SoccerDB:
                        COALESCE(c.rating, f.rating) AS rating,
                        COALESCE(c.classification, f.classification) AS classification,
                        f.market_value_eur, c.rank_in_group, c.position_group,
-                       (SELECT count(*) FROM player_ratings_combined g
-                        WHERE g.season = c.season AND g.scope = c.scope
-                          AND g.position_group = c.position_group) AS group_size
+                       c.group_size, c.role
                 FROM v_player_profile_full f JOIN players pl ON pl.player_id = f.player_id
                 LEFT JOIN player_ratings_combined c
                        ON c.player_id = f.player_id AND c.scope = 'league' AND c.season = ?
@@ -4997,7 +4997,7 @@ class SoccerDB:
                 "position": h[2] if h else groups.get(pid),
                 "rating": _i(h[3]) if h else None,
                 "classification": h[4] if h else None,
-                "rank_label": rank_label(h[6], h[8], h[7]) if h else None,
+                "rank_label": rank_label(h[6], h[8], h[7], h[9]) if h else None,
                 "market_value_eur": None if (not h or pd.isna(h[5])) else float(h[5]),
                 "country_code": bio[0] if bio else None,
                 "photo": self.player_photo(fpid[0] if fpid else None),

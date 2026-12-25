@@ -340,6 +340,10 @@ async function load(name, careerStat = 'xa', season = null) {
         ${r.rank_label ? `<span class="rk" title="Rated only against players in the same position">${r.rank_label}</span>` : ''}</div>`);
     };
     sub('cLeague', lg); sub('cUcl', ucl);
+    // assists far from what the passes were worth: the rating follows xA, so say it here
+    const ls = p.stats_scopes?.league, gap = ls?.assists != null && ls?.xa != null ? ls.assists - ls.xa : 0;
+    if (lg && Math.abs(gap) >= 3) document.getElementById('cLeague').parentElement.insertAdjacentHTML('beforeend',
+      `<div class="rg-sub"><span class="rk" title="Expected assists (xA) say how good the chances he set up were. The rating leans on xA more than assists, because it carries over better from season to season.">${ls.assists} assist${ls.assists === 1 ? '' : 's'} from ${Number(ls.xa).toFixed(1)} expected</span></div>`);
     setupRatingExplain(p.name, p.season, { league: lg, ucl });
   }
 
@@ -1131,7 +1135,8 @@ function setupRatingExplain(name, season, have) {
     box.innerHTML = `${tabs}
       <p class="rx-lead"><b>${e.rating}</b> = rank <b>#${e.rank}</b> of ${e.group_size} ${esc(e.group_label)}
         in ${e.scope === 'ucl' ? 'the Champions League' : 'the top-5 leagues'}, ${esc(e.season_label)}.
-        Each stat below is compared only with other ${esc(e.group_label)} (min. ${e.min_minutes} min), weighted for the position, and summed.</p>
+        Each stat below is compared only with other ${esc(e.group_label)} (min. ${e.min_minutes} min), weighted for ${e.role_mix ? 'the jobs he does' : 'the position'}, and summed.</p>
+      ${e.role_mix ? `<p class="rx-foot"><b>${esc(e.role)}:</b> ${esc(e.role_mix)}. That mix comes from how often he passes, wins the ball and creates, and it sets the weights below. Players with a very one-sided style get a small correction, so no job is easier to score well in.</p>` : ''}
       <div class="rx-wrap"><table class="rx-t"><thead><tr><th>Stat</th><th>Weight</th><th>Value</th><th title="Percentile among ${esc(e.group_label)}">Pctl</th><th>Effect</th></tr></thead><tbody>
       ${e.stats.map((s) => {
         const w = Math.round(Math.abs(s.contrib || 0) / maxAbs * 100);

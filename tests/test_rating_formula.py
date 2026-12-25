@@ -20,8 +20,6 @@ def test_weights_are_well_formed(mod):
     for grp, w in mod.WEIGHTS.items():
         assert sum(w.values()) == 100, grp
         assert set(w) <= set(mod.METRICS), grp
-        if mod is rate_combined and grp == "CM":
-            continue                    # CM deliberately keeps the previous formula
         assert not {"goals", "xg", "tackles", "interceptions"} & set(w), \
             f"{grp}: use the non-penalty / possession-adjusted versions"
     assert sum(mod.GK_WEIGHTS.values()) == 100
@@ -36,7 +34,8 @@ def test_nothing_is_hand_set():
 
 
 def test_every_rated_stat_has_a_label():
-    used = {m for w in rate_combined.WEIGHTS.values() for m in w} | set(rate_combined.GK_WEIGHTS)
+    used = {m for d in (rate_combined.WEIGHTS, rate_combined.MID_ROLES) for w in d.values() for m in w}
+    used |= set(rate_combined.GK_WEIGHTS)
     assert used <= set(RATING_METRIC_LABEL)
 
 
@@ -55,12 +54,39 @@ def test_playing_time_counts_once():
     assert r[1] > r[0] > r[2]
 
 
-def test_only_cm_counts_season_totals():
-    assert rate_combined.VOLUME_GROUPS == {"CM"}
-    g = _pool(minutes=[900, 1800, 1800, 1800], assists=[10, 20, 5, 5])
-    _, ex = rate_combined._rate_group(g, "CM", {"assists": 100}, rate_combined.METRICS, 600)
-    z = ex.set_index("player_id").z
-    assert z[1] > z[0] > z[2]
+def test_midfield_roles_are_well_formed():
+    rc = rate_combined
+    assert set(rc.MID_ROLES) == set(rc.MID_STYLE) and not set(rc.MIDFIELD) & set(rc.WEIGHTS)
+    for role, w in rc.MID_ROLES.items():
+        assert sum(w.values()) == 100, role
+        assert set(w) | set(rc.MID_STYLE[role]) <= set(rc.METRICS), role
+
+
+def _midfield(n=60, **override):
+    rng = __import__("numpy").random.default_rng(0)
+    g = _pool(minutes=[1800] * n, position_group=["CM", "DM"] * (n // 2))
+    for m, (per90, _) in rate_combined.METRICS.items():
+        g[m] = rng.normal(40, 8, n).clip(1)
+    for m, v in override.items():
+        g.loc[0, m] = v
+    return g
+
+
+def test_midfielders_share_one_pool_and_get_a_role():
+    g = _midfield(tackles_padj=90, interceptions_padj=90, recoveries_padj=90)
+    out, ex = rate_combined._rate_midfield(g, 600)
+    assert sorted(out.rank_in_group) == list(range(1, 61)) and set(out.group_size) == {60}
+    assert set(out.position_group) == {"CM", "DM"}
+    me = out.set_index("player_id").loc[0]
+    assert me.role == "Ball-winner" and me.role_mix.startswith("9")
+    w = ex[ex.player_id == 0].set_index("metric").weight
+    assert abs(w.sum() - 1) < .02 and w["tackles_padj"] > w.get("np_xg", 0)
+
+
+def test_midfield_without_passing_data_has_no_roles():
+    g = _midfield().drop(columns=["passes_completed", "progressive_passes_per_90"])
+    out, _ = rate_combined._rate_midfield(g, 600)
+    assert "role" not in out and out.rating.between(1, 99).all()
 
 
 def test_a_stat_nobody_has_is_left_out():
@@ -91,6 +117,15 @@ def test_headline_is_the_league_rating(d):
         ON c.player_id = f.player_id AND c.season = f.season AND c.scope = 'league'
         WHERE f.rating IS DISTINCT FROM c.rating""").fetchone()[0]
     assert n == 0
+
+
+def test_midfield_ranks_cover_cm_and_dm_together(d):
+    rows = d.con.execute("""SELECT season, scope, count(*), max(rank_in_group), min(group_size),
+        max(group_size) FROM player_ratings_combined WHERE position_group IN ('CM', 'DM')
+        GROUP BY 1, 2""").fetchall()
+    assert rows and all(n == top == lo == hi for _, _, n, top, lo, hi in rows)
+    p = d.web_player("Rodri")
+    assert p["ratings"]["league"]["rank_label"].endswith("midfielders") and p["ratings"]["league"]["role"]
 
 
 def test_every_position_reaches_the_top(d):

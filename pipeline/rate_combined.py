@@ -11,13 +11,12 @@ How a rating is built, within a season, scope and position:
      data scores 0, i.e. average.
   3. shrink by minutes/(minutes+K), standardise, league-strength adjustment (League
      only), soft-knee curve.
-No reputation pins, and no per-position gain or market-value input, except for CM: if a
-position or a player looks wrong, the weights are wrong.
+No reputation pins, and no per-position gain or market-value input: if a position or a
+player looks wrong, the weights are wrong.
 
-CM keeps the PREVIOUS formula (owner's decision, 2026-12-24): raw goals / xG / tackles /
-interceptions, counting stats scored half per 90 and half season total, and its spread
-scaled by CM_GAIN and a light market-value nudge (_cm_gain). Every other position uses
-the steps above.
+Midfielders (CM + DM) are rated in ONE pool, each against the jobs he actually does: see
+MID_ROLES and _rate_midfield. position_group still says CM or DM (that's his listed
+position); rank_in_group, percentile and group_size are over the whole midfield pool.
 
 Stat definitions that differ from the raw feed:
   np_goals / np_xg      penalties removed (see _outfield_extras)
@@ -94,10 +93,7 @@ def _season_factor(scope: str, minutes, K: int) -> float:
 
 # metric -> (per_90?, invert?). per_90 metrics arrive as season sums and are divided by
 # minutes here; the rest arrive as rates.
-# goals / xg / tackles / interceptions (raw) are only used by the CM vector.
 METRICS = {
-    "goals": (True, False), "xg": (True, False),
-    "tackles": (True, False), "interceptions": (True, False),
     "np_xg": (True, False), "np_goals": (True, False), "shots": (True, False),
     "xa": (True, False), "chances_created": (True, False),
     "big_chances_created": (True, False), "assists": (True, False),
@@ -131,13 +127,6 @@ WEIGHTS = {
            "progressive_carries_per_90": 8, "np_goals": 6.4, "progressive_passes_per_90": 6.4,
            "big_chances_created": 5.5, "passes_completed": 5.5, "assists": 4.6,
            "pass_accuracy_pct": 4.6, "dribble_success_pct": 2.8, "duels_won_pct": 2.8},
-    # CM: the pre-rebuild vector, see VOLUME_GROUPS / _cm_gain for the rest of it
-    "CM": {"passes_completed": 14, "chances_created": 12, "assists": 12,
-           "pass_accuracy_pct": 12, "tackles": 10, "interceptions": 10, "duels_won_pct": 8,
-           "xg": 6, "goals": 6, "dribbles_completed": 6, "big_chances_created": 4},
-    "DM": {"tackles_padj": 16, "interceptions_padj": 16, "progressive_passes_per_90": 14,
-           "recoveries_padj": 10, "passes_completed": 10, "pass_accuracy_pct": 10,
-           "duels_won_pct": 10, "dribbles_completed": 6, "chances_created": 4, "xa": 4},
     "FB": {"chances_created": 12, "xa": 12, "tackles_padj": 10, "interceptions_padj": 10,
            "progressive_passes_per_90": 10, "dribbles_completed": 9, "passes_completed": 8,
            "duels_won_pct": 8, "pass_accuracy_pct": 7, "progressive_carries_per_90": 6,
@@ -148,30 +137,39 @@ WEIGHTS = {
            "chances_created": 4, "np_xg": 4},
 }
 
-# Positions whose counting stats are 50% per-90 + 50% season total instead of per-90 only.
-VOLUME_GROUPS = {"CM"}
-
-# Spread multiplier for CM, times how CM market values compare with the other positions'
-# (median of each position's 15 most valuable players / geomean, to a small power).
-CM_GAIN = 0.94
-CM_MV_ALPHA, CM_MV_TOPN, CM_MV_MIN_SAMPLES = 0.15, 15, 5
-
-
-def _cm_gain(con, season: str, pid2fine: dict) -> float:
-    mv = con.execute(
-        "SELECT player_id, market_value_eur AS mv FROM player_market_value "
-        "WHERE season = ? AND market_value_eur IS NOT NULL", [season]).df()
-    mv["grp"] = [pid2fine.get(int(p)) for p in mv["player_id"]]
-    meds = {}
-    for grp, v in mv.dropna(subset=["grp"]).groupby("grp")["mv"]:
-        top = v.sort_values(ascending=False).head(CM_MV_TOPN)
-        if len(top) >= CM_MV_MIN_SAMPLES:
-            meds[grp] = float(top.median())
-    if len(meds) < 2 or "CM" not in meds:            # no market data that season
-        return CM_GAIN
-    geo = float(np.exp(np.mean(np.log(list(meds.values())))))
-    return CM_GAIN * (meds["CM"] / geo) ** CM_MV_ALPHA
-
+# Midfield. "Central mid" and "defensive mid" say where a player lines up, not what he does
+# (FotMob tags both men of a double pivot CDM), so midfielders share a pool and are scored on
+# three jobs, blended by how much of each he does. Tested 2026-12-24 on 518 player-season
+# pairs (same league, 900+ min, 2020/21 on): next-season r .71 against .66 for the old
+# CM/DM formulas, and 64% keep the same main role the next season (33% by chance).
+MIDFIELD = ("CM", "DM")
+MID_ROLES = {
+    "Deep playmaker": {
+        "progressive_passes_per_90": 26, "passes_completed": 16, "pass_accuracy_pct": 14,
+        "chances_created": 10, "xa": 8, "interceptions_padj": 8,
+        "progressive_carries_per_90": 8, "duels_won_pct": 5, "dribbles_completed": 5},
+    "Ball-winner": {
+        "tackles_padj": 22, "interceptions_padj": 22, "recoveries_padj": 16,
+        "duels_won_pct": 12, "passes_completed": 8, "pass_accuracy_pct": 8,
+        "progressive_passes_per_90": 8, "dribbles_completed": 4},
+    "Attacking midfielder": {
+        "xa": 18, "np_xg": 18, "chances_created": 16, "dribbles_completed": 12,
+        "progressive_carries_per_90": 10, "np_goals": 5, "big_chances_created": 5,
+        "progressive_passes_per_90": 5, "tackles_padj": 4, "interceptions_padj": 4,
+        "assists": 3}}
+# What tells the roles apart: how OFTEN he does each kind of thing, never how well.
+MID_STYLE = {
+    "Deep playmaker": ["passes_completed", "progressive_passes_per_90"],
+    "Ball-winner": ["tackles_padj", "interceptions_padj", "recoveries_padj"],
+    "Attacking midfielder": ["chances_created", "shots", "dribbles_completed"]}
+MID_STYLE_SHARPNESS = 1.5
+# The volume stats that set the role also sit in that role's score, so a specialist would
+# score well just for being one. This share of what his role mix alone predicts is taken
+# off. Of 0 / 25 / 50 / 75 / 100%, 75% was the steadiest that also kept the specialist
+# bonus small (r .13) and no role reaching 80+ at more than twice the rate of another.
+MID_STYLE_ADJ = 0.75
+MID_ALLROUND = 0.45          # biggest role below this share -> "All-round midfielder"
+POSITIONS = {*WEIGHTS, *MIDFIELD}
 
 # Keepers: goals prevented leads. Goals conceded and clean sheets are out -- they
 # mostly measure the ten players in front of him (the old vector's year-to-year r of .37
@@ -438,8 +436,7 @@ def _outfield_extras(con, season: str) -> pd.DataFrame:
 
 def _rate_group(g: pd.DataFrame, group_label: str, weights: dict,
                 metrics: dict, K: int,
-                season_factor: float = 1.0, league_infl=None,
-                gain: float = 1.0) -> pd.DataFrame:
+                season_factor: float = 1.0, league_infl=None) -> tuple:
     """Returns (ratings, explain): `explain` is the per-player, per-metric breakdown
     of the SAME computation (weight, value, signed z, weighted contribution, rank
     within the group) -- what the profile's "How this rating works" panel shows,
@@ -457,8 +454,6 @@ def _rate_group(g: pd.DataFrame, group_label: str, weights: dict,
         x = pd.to_numeric(g[m], errors="coerce")     # totals for counts, % for rates
         shown = x / mins.replace(0, np.nan) * 90 if per90 else x
         z = _zscore(shown)
-        if per90 and group_label in VOLUME_GROUPS:
-            z = 0.5 * z + 0.5 * _zscore(x)
         zs = -z if inv else z
         C = C + (w[m] / total) * zs
         ex.append(pd.DataFrame({
@@ -469,10 +464,21 @@ def _rate_group(g: pd.DataFrame, group_label: str, weights: dict,
             # a missing stat scores neutral (z=0) in the rating, but the breakdown
             # must say "no data", not show it as a measured ~50th percentile
             "pct": (zs.where(x.notna()).rank(pct=True) * 100).round(1).values}))
+    out = _finish(g, group_label, C, mins, K, season_factor, league_infl)
+    explain = pd.concat(ex, ignore_index=True) if ex else pd.DataFrame()
+    if not explain.empty:
+        explain["position_group"] = group_label
+    return out, explain
+
+
+def _finish(g: pd.DataFrame, group_label, C: pd.Series, mins: pd.Series, K: int,
+            season_factor: float, league_infl) -> pd.DataFrame:
+    """Weighted score -> rating: shrink by minutes, standardise, adjust for the league,
+    put on the 0-99 curve, rank. `group_label` is one label, or one per row."""
     shrink = mins / (mins + K)
     C_adj = shrink * C
     mu, sigma = C_adj.mean(), C_adj.std(ddof=0)
-    S = ((C_adj - mu) / sigma if sigma else C_adj * 0) * gain * season_factor
+    S = ((C_adj - mu) / sigma if sigma else C_adj * 0) * season_factor
     # league-strength adjustment, points -> score units (linear part of the curve)
     adj_pts = (-pd.to_numeric(league_infl, errors="coerce").fillna(0.0) * season_factor
                if league_infl is not None else pd.Series(0.0, index=g.index))
@@ -481,7 +487,7 @@ def _rate_group(g: pd.DataFrame, group_label: str, weights: dict,
     rating = pd.Series(_curve(S.values), index=g.index)
     out = pd.DataFrame({
         "player_id": g["player_id"].values, "player": g["player_name"].values,
-        "position_group": group_label, "minutes": mins.astype(int).values,
+        "position_group": getattr(group_label, "values", group_label), "minutes": mins.astype(int).values,
         "rating": rating.astype(int).values, "composite_adj": S.round(5).values,
         "rating_unadj": pd.Series(_curve(S_unadj.values), index=g.index).astype(int).values,
         "league_adj": adj_pts.round(2).values,
@@ -497,10 +503,74 @@ def _rate_group(g: pd.DataFrame, group_label: str, weights: dict,
     out["percentile"] = (pr / (n - 1) * 100).round(1) if n > 1 else 50.0
     out["classification"] = [_classify(r, k) for r, k in zip(out["rating"], out["rank_in_group"])]
     out["group_size"] = n
-    explain = pd.concat(ex, ignore_index=True) if ex else pd.DataFrame()
-    if not explain.empty:
-        explain["position_group"] = group_label
-    return out.drop(columns="composite_adj"), explain
+    return out.drop(columns="composite_adj")
+
+
+def _rate_midfield(g: pd.DataFrame, K: int, season_factor: float = 1.0,
+                   league_infl=None) -> tuple:
+    """Like _rate_group for CM + DM together: score every midfielder on each of the three
+    MID_ROLES, then blend the scores by how much of each job he does.
+
+    A season without passing or defending numbers (before 2020/21, and early UCL ones)
+    can't tell the jobs apart: there every role counts equally and `role` stays empty."""
+    mins = pd.to_numeric(g["minutes"], errors="coerce").fillna(0)
+    X, shown, Z = {}, {}, {}
+    for m, (per90, _) in METRICS.items():
+        x = pd.to_numeric(g[m], errors="coerce") if m in g else pd.Series(dtype=float)
+        if x.notna().any():
+            X[m] = x
+            shown[m] = x / mins.replace(0, np.nan) * 90 if per90 else x
+            Z[m] = _zscore(shown[m])
+    roles = list(MID_ROLES)
+    known = all(any(m in Z for m in ms) for ms in MID_STYLE.values())
+    if known:
+        idx = pd.DataFrame({r: _zscore(sum(Z[m] for m in ms if m in Z))
+                            for r, ms in MID_STYLE.items()})
+        W = np.exp(MID_STYLE_SHARPNESS * idx.sub(idx.mean(axis=1), axis=0))
+    else:
+        W = pd.DataFrame(1.0, index=g.index, columns=roles)
+    W = W.div(W.sum(axis=1), axis=0)
+
+    C = pd.Series(0.0, index=g.index)
+    weight = {m: pd.Series(0.0, index=g.index) for m in Z}
+    contrib = {m: pd.Series(0.0, index=g.index) for m in Z}
+    for r in roles:
+        w = {m: v for m, v in MID_ROLES[r].items() if m in Z}
+        if not w:
+            continue
+        tot = sum(w.values())
+        c = sum(v / tot * Z[m] for m, v in w.items())
+        # centred and scaled among those who do the job, by how much they do it, so no
+        # job is easier to score well in than another
+        mu = np.average(c, weights=W[r])
+        sd = np.sqrt(np.average((c - mu) ** 2, weights=W[r])) or 1.0
+        C = C + W[r] * (c - mu) / sd
+        for m, v in w.items():
+            weight[m] = weight[m] + W[r] * v / tot
+            contrib[m] = contrib[m] + W[r] * v / tot * Z[m] / sd
+    has = X["passes_completed"].notna() if "passes_completed" in X else pd.Series(False, index=g.index)
+    if known and has.sum() > 10:
+        A = np.column_stack([np.ones(len(W)), W[roles[0]], W[roles[1]], W.max(axis=1)])
+        b = np.linalg.lstsq(A[has.values], C[has].values, rcond=None)[0]
+        C = C - MID_STYLE_ADJ * pd.Series(A @ b, index=g.index).where(has, 0.0)
+
+    out = _finish(g, g["position_group"], C, mins, K, season_factor, league_infl)
+    if known:
+        role = W.idxmax(axis=1).where(W.max(axis=1) >= MID_ALLROUND, "All-round midfielder")
+        role = role.where(has, None)
+        out["role"] = out["player_id"].map(dict(zip(g["player_id"], role)))
+        mix = [", ".join(f"{v:.0%} {r.lower()}" for r, v in row.sort_values(ascending=False).items())
+               if h else None for (_, row), h in zip(W.iterrows(), has)]
+        out["role_mix"] = out["player_id"].map(dict(zip(g["player_id"], mix)))
+    ex = [pd.DataFrame({
+        "player_id": g["player_id"].values, "metric": m, "per90": METRICS[m][0],
+        "lower_better": METRICS[m][1], "weight": weight[m].round(4).values,
+        "value": shown[m].round(3).values, "z": Z[m].where(X[m].notna()).round(3).values,
+        "contrib": contrib[m].round(4).values,
+        "pct": (Z[m].where(X[m].notna()).rank(pct=True) * 100).round(1).values,
+        "position_group": g["position_group"].values}) for m in Z]
+    ex = pd.concat(ex, ignore_index=True)
+    return out, ex[ex["weight"] >= 0.005]        # skip stats that barely count for him
 
 
 def _fine_src(con, season: str) -> str:
@@ -553,32 +623,28 @@ def _rate_one_season(con, season: str) -> pd.DataFrame:
     # player outside the datamb pool fell to Understat's career-latest coarse
     # bucket: Ndary Adopo (FotMob: central mid) was rated as a CB and his
     # midfield passing/tackling volume topped that cohort (89).
-    # FotMob's CMID band doesn't split DM/CM -> CM, as COARSE_FALLBACK does for MID.
+    # CMID = FotMob gave no DM/CM label -> CM, as COARSE_FALLBACK does for MID.
     if not con.execute("SELECT count(*) FROM player_position_history WHERE season = ?",
                        [season]).fetchone()[0]:
         fm = dict(con.execute("SELECT player_id, fotmob_group FROM player_position "
                               "WHERE fotmob_group IS NOT NULL").fetchall())
-        df["datamb_fine"] = [f if f in WEIGHTS else
+        df["datamb_fine"] = [f if f in POSITIONS else
                              ("CM" if fm.get(int(p)) == "CMID" else fm.get(int(p), f))
                              for p, f in zip(df["player_id"], df["datamb_fine"])]
     # prefer the fine position; fall back to a coarse->fine guess if missing
-    df["position_group"] = [fine if fine in WEIGHTS else COARSE_FALLBACK.get(ug)
+    df["position_group"] = [fine if fine in POSITIONS else COARSE_FALLBACK.get(ug)
                             for fine, ug in zip(df["datamb_fine"], df["understat_group"])]
-    pid2fine = {int(p): g for p, g in zip(df["player_id"], df["position_group"]) if g}
-    pid2fine.update((int(p), "GK") for (p,) in con.execute(
-        "SELECT player_id FROM players WHERE position_group = 'GK'").fetchall())
-    cm_gain = _cm_gain(con, season, pid2fine)
     df = df.merge(_outfield_extras(con, season), on=["player_id", "scope"], how="left")
 
     frames, explains = [], []
     for scope, (K, min_min) in SCOPES.items():
         s = df[(df["scope"] == scope) & (pd.to_numeric(df["minutes"]) >= min_min)
-               & df["position_group"].isin(WEIGHTS.keys())]
+               & df["position_group"].isin(POSITIONS)]
         sf = _season_factor(scope, s["minutes"], K)       # outfield pool; GKs share it
-        for grp, g in s.groupby("position_group"):
-            r, e = _rate_group(g, grp, WEIGHTS[grp], METRICS, K, sf,
-                               g["league_infl"] if scope == "league" else None,
-                               cm_gain if grp == "CM" else 1.0)
+        for grp, g in s.groupby(s["position_group"].replace(dict.fromkeys(MIDFIELD, "MID"))):
+            infl = g["league_infl"] if scope == "league" else None
+            r, e = (_rate_midfield(g, K, sf, infl) if grp == "MID" else
+                    _rate_group(g, grp, WEIGHTS[grp], METRICS, K, sf, infl))
             r["scope"] = scope
             frames.append(r)
             if not e.empty:
@@ -621,12 +687,14 @@ def rate_combined(season: str = FOCUS_SEASON, all_seasons: bool = True) -> None:
     res = [_rate_one_season(con, s) for s in seasons]
     out = pd.concat([o for o, _ in res if not o.empty], ignore_index=True)
     explain = pd.concat([e for _, e in res if not e.empty], ignore_index=True)
+    out = out.reindex(columns=[*out.columns.union(["role", "role_mix"], sort=False)])
     con.execute("BEGIN TRANSACTION")
     con.execute("DROP TABLE IF EXISTS player_ratings_combined")
     con.execute("""CREATE TABLE player_ratings_combined AS SELECT
         player_id, season, scope, position_group, minutes, rating,
         rank_in_group, percentile, classification,
-        shrink, group_size, season_factor, rating_unadj, league_adj FROM out""")
+        shrink, group_size, season_factor, rating_unadj, league_adj,
+        CAST(role AS VARCHAR) AS role, CAST(role_mix AS VARCHAR) AS role_mix FROM out""")
     con.execute("DROP TABLE IF EXISTS player_rating_explain")
     con.execute("""CREATE TABLE player_rating_explain AS SELECT
         player_id, season, scope, position_group, metric, per90, lower_better,
