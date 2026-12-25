@@ -44,6 +44,11 @@ const Auth = {
 // items keyed by a stable `id`; toggle() flips membership and returns the new
 // state. An 'atla-store' event lets open views refresh live.
 const ATLA_KEY = 'atlastra_store_v1';
+// Lists saved before Dec 2026 hold the old spelling of his name.
+try {
+  const old = localStorage.getItem(ATLA_KEY);
+  if (old && old.includes('Kylian Mbappe-Lottin')) localStorage.setItem(ATLA_KEY, old.replaceAll('Kylian Mbappe-Lottin', 'Kylian Mbappé'));
+} catch { /* storage blocked */ }
 const Store = {
   _read() { try { return JSON.parse(localStorage.getItem(ATLA_KEY)) || {}; } catch { return {}; } },
   _write(s) { try { localStorage.setItem(ATLA_KEY, JSON.stringify(s)); } catch { /* quota */ }
@@ -728,6 +733,12 @@ function renderSidebar(active) {
       <span class="u-tx"><b>${Store.name()}</b><span class="u-sub" id="sbUserSub">View Profile</span></span><span class="chev">${svg('chevR')}</span></a>
     <button class="sb-auth" id="sbAuthBtn">Sign in to sync</button>`;
   document.querySelectorAll('.topbar .search>span:first-child').forEach((el) => { el.innerHTML = svg('search'); });
+  const main = document.querySelector('.main');
+  if (main && !document.getElementById('dataCredit')) {
+    main.insertAdjacentHTML('beforeend', `<footer class="data-credit" id="dataCredit">Heatmaps, goalkeeper stats and
+      Champions League and World Cup stats include data from <a href="https://www.sofascore.com" target="_blank" rel="noopener">SofaScore</a>.
+      Other data: FotMob, Understat and datamb.</footer>`);
+  }
   renderSubtabs(active);
   refreshAuthUI();
   const cb = document.getElementById('sbCollapse');

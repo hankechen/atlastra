@@ -187,7 +187,7 @@ setInterval(() => { if (!document.hidden) loadLiveWidget(); }, 30000);
 // Only features players already in the analysed set, so every call is a cache hit
 // (never triggers a slow fresh analysis on the home page).
 (async () => {
-  const FEATURED = ['Lamine Yamal', 'Vinícius Júnior', 'Kylian Mbappe-Lottin',
+  const FEATURED = ['Lamine Yamal', 'Vinícius Júnior', 'Kylian Mbappé',
     'Jude Bellingham', 'Erling Haaland', 'Pedri', 'Ousmane Dembélé', 'Bruno Fernandes'];
   const esc = (s) => String(s == null ? '' : s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/"/g, '&quot;');
   let cached;

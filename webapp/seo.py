@@ -113,6 +113,8 @@ PAGE_META = {
 # Private/per-user pages -> never indexed (also blocked in robots.txt).
 NOINDEX_PAGES = {"admin.html", "profile.html", "card.html"}
 
+from webapp.display_names import to_display  # noqa: E402
+
 # ---- warehouse-backed entity index (players + teams), cached ----------------
 # Loaded once and refreshed on a long TTL: the underlying stats only change when
 # the pipeline reruns, so a per-request DB hit would be pure waste. A player-name
@@ -175,6 +177,10 @@ def _refresh(force: bool = False) -> dict:
             if tmap.get(team) and tmap[team] != team:
                 taliases[team] = tmap[team]
             team = tmap.get(team) or team
+            shown = to_display(name)               # what the page, title and sitemap use
+            if shown != name:
+                aliases[name] = shown              # old links 301 to the shown name
+            name = shown
             players[name] = {"team": team, "pos": pos, "rating": rating, "cls": cls}
             if short and short != name:
                 aliases[short] = name

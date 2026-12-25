@@ -3078,3 +3078,8 @@ body[data-ptab]:not([data-ptab="overview"]):not([data-ptab="stats"]) .totals{dis
 }
 .hero-main{min-width:0}
 @media (min-width:821px){.hero-stats{flex-wrap:wrap;gap:12px 22px}}
+
+/* data credits (SofaScore's permission requires a visible one) */
+.data-credit{margin-top:34px;padding-top:14px;border-top:1px solid var(--border);color:var(--muted);font-size:12px;line-height:1.6}
+.src-credit{color:var(--muted);font-size:12px;margin-top:10px}
+.data-credit a,.src-credit a{text-decoration:underline}

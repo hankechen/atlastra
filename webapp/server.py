@@ -1108,6 +1108,7 @@ def _tactics_advisor(b):
     _TAC_ADVISOR[key] = txt
     return {"available": True, "text": txt}
 from webapp import admin  # noqa: E402
+from webapp import display_names  # noqa: E402
 from webapp import health  # noqa: E402
 from webapp import seo  # noqa: E402
 
@@ -1186,7 +1187,7 @@ def _finite(o):
 
 def jdumps(obj):
     """JSON-encode an API payload, guaranteeing valid JSON (no NaN/Inf tokens)."""
-    return json.dumps(_finite(obj), default=str)
+    return display_names.to_display(json.dumps(_finite(obj), default=str, ensure_ascii=False))
 CT = {".html": "text/html", ".css": "text/css", ".js": "application/javascript",
       ".svg": "image/svg+xml", ".json": "application/json", ".png": "image/png",
       ".mp4": "video/mp4", ".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".webp": "image/webp",
@@ -2011,7 +2012,7 @@ class Handler(BaseHTTPRequestHandler):
             if not user:
                 self._json({"error": "Sign in to post a comment."}, 401)
                 return
-            comment, err = auth.add_comment(b.get("target"), user["id"],
+            comment, err = auth.add_comment(display_names.to_stored(str(b.get("target") or "")), user["id"],
                                             user["username"], b.get("body"))
             if err:
                 self._json({"error": err}, 400)
@@ -2226,7 +2227,7 @@ class Handler(BaseHTTPRequestHandler):
                                         _int(qq.get("limit", ["25"])[0], 25)))
             return
         if u.path == "/api/comments":                  # public: read a thread's comments
-            qq = parse_qs(u.query)
+            qq = display_names.query(parse_qs(u.query))
             viewer = auth.user_for_token(self._cookie("atla_session"))
             self._json(auth.list_comments(qq.get("target", [""])[0],
                                           viewer["id"] if viewer else None,
@@ -2267,7 +2268,7 @@ class Handler(BaseHTTPRequestHandler):
                 key = u.path + "?" + u.query
                 body = _api_cache_get(key) if ttl else None
                 if body is None:
-                    body = jdumps(api(u.path, parse_qs(u.query))).encode()
+                    body = jdumps(api(u.path, display_names.query(parse_qs(u.query)))).encode()
                     if ttl:
                         _api_cache_put(key, body, ttl)
                 self._send(200, body, "application/json")
@@ -2772,7 +2773,7 @@ def _hot_warmer():
             if not ttl or (hit and hit[0] - time.time() > 6):
                 continue
             try:
-                _api_cache_put(key, jdumps(api(path, parse_qs(query))).encode(), ttl)
+                _api_cache_put(key, jdumps(api(path, display_names.query(parse_qs(query)))).encode(), ttl)
             except Exception as e:              # noqa: BLE001
                 print(f"hot warmer {key}: {type(e).__name__}: {str(e)[:100]}", flush=True)
         time.sleep(4)
