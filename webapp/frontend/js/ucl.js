@@ -87,7 +87,7 @@ async function loadTable() {
   const zone = { r16: 'Round of 16', po: 'Knockout play-offs', out: 'Eliminated' };
   _content().innerHTML = `<section class="card"><div class="card-h"><h3>League phase</h3>
       <span class="see">${seasonLabel()} · live</span></div>
-    <div class="ltbl-wrap"><table class="ltbl"><thead><tr>
+    <div class="ltbl-wrap"><table class="std-tbl ltbl"><thead><tr>
       <th>#</th><th>Team</th><th>P</th><th>W</th><th>D</th><th>L</th><th>GF</th><th>GA</th><th>GD</th><th>Pts</th>
     </tr></thead><tbody>${d.rows.map(t => `
       <tr class="ltbl-row ucl-z-${t.zone}"${t.link ? ` onclick="location.href='${teamHref(t.link)}'"` : ' style="cursor:default"'} title="${zone[t.zone]}">

@@ -73,7 +73,7 @@ const PEER_TXT = {
 };
 const oneTile = (def, s, scope) =>
   `<b>${fmtTile(def, s)}</b><span>${def[2]}</span>${
-    pctBar(def[1], scope === 'worldcup' ? wcTilePct : (tilePct[scope] || {}),
+    fmtTile(def, s) === '—' ? '' : pctBar(def[1], scope === 'worldcup' ? wcTilePct : (tilePct[scope] || {}),
            PEER_TXT[scope] || PEER_TXT.league)}`;
 
 function renderTiles(elId, defs, scope) {
@@ -320,7 +320,8 @@ async function load(name, careerStat = 'xa', season = null) {
     document.getElementById('cLeague').textContent = lg ? lg.classification : 'not rated';
     drawGauge('gaugeLeague', lg?.rating);
     document.getElementById('rUcl').textContent = ucl?.rating ?? '—';
-    document.getElementById('cUcl').textContent = ucl ? ucl.classification : 'no UCL minutes';
+    document.getElementById('cUcl').textContent = ucl ? ucl.classification
+      : p.stats_scopes?.ucl?.minutes ? `${p.stats_scopes.ucl.minutes} mins, too few to rate` : 'no UCL minutes';
     drawGauge('gaugeUcl', ucl?.rating);
     // World Cup gauge — only for seasons that had a World Cup the player featured in
     const wcBox = document.getElementById('rgaugeWc');
@@ -420,8 +421,10 @@ async function load(name, careerStat = 'xa', season = null) {
   }
 
   // strengths / weaknesses
-  document.getElementById('strengths').innerHTML = p.strengths.map(s => `<li class="ok">✔ ${s}</li>`).join('') || '<li class="muted">—</li>';
-  document.getElementById('weaknesses').innerHTML = p.weaknesses.map(s => `<li class="bad">✘ ${s}</li>`).join('') || '<li class="muted">—</li>';
+  const cap = (s) => s.charAt(0).toUpperCase() + s.slice(1);
+  const none = p.strengths.length || p.weaknesses.length ? 'Nothing stands out for this position' : 'Not enough data yet';
+  document.getElementById('strengths').innerHTML = p.strengths.map(s => `<li class="ok">✔ ${cap(s)}</li>`).join('') || `<li class="muted">${none}</li>`;
+  document.getElementById('weaknesses').innerHTML = p.weaknesses.map(s => `<li class="bad">✘ ${cap(s)}</li>`).join('') || `<li class="muted">${none}</li>`;
 
   // archetype + similar players (use case 10)
   renderArchetype(p.archetype);

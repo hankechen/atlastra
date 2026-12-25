@@ -174,6 +174,7 @@ function drawTable(d) {
     ? `<div class="cmp-group"><div class="cmp-grouplabel">Added stats</div>${extras.map(row).join('')}</div>`
     : '';
 
+  document.getElementById('table').style.setProperty('--n', d.players.length);
   document.getElementById('table').innerHTML = head +
     `<div class="cmp-group">${meta}</div><div class="cmp-group">${defaults}</div>${extraHtml}`;
 
@@ -186,7 +187,7 @@ function statRow(label, cells, bestIndex, removeKey) {
   const rm = removeKey ? ` <button class="rm" data-k="${removeKey}" title="Remove">✕</button>` : '';
   return `<div class="cmp-row"><div class="cmp-stat">${label}${rm}</div>` +
     cells.map((c, i) =>
-      `<div class="cmp-cell ${i === bestIndex ? 'best' : ''}">${c.v}${i === bestIndex ? ' <span class="lead">▲</span>' : ''}</div>`
+      `<div class="cmp-cell ${i === bestIndex ? 'best' : ''}${String(c.v).length > 9 ? ' txt' : ''}">${c.v}${i === bestIndex ? ' <span class="lead">▲</span>' : ''}</div>`
     ).join('') + `</div>`;
 }
 

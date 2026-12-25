@@ -727,6 +727,7 @@ function renderSidebar(active) {
     <a href="/profile.html" class="sb-user"><span class="ava"${Store.profile().picture ? ` style="background-image:url('${Store.profile().picture}');background-size:cover;background-position:center;color:transparent"` : ''}>${initials(Store.name())}<i class="on"></i></span>
       <span class="u-tx"><b>${Store.name()}</b><span class="u-sub" id="sbUserSub">View Profile</span></span><span class="chev">${svg('chevR')}</span></a>
     <button class="sb-auth" id="sbAuthBtn">Sign in to sync</button>`;
+  document.querySelectorAll('.topbar .search>span:first-child').forEach((el) => { el.innerHTML = svg('search'); });
   renderSubtabs(active);
   refreshAuthUI();
   const cb = document.getElementById('sbCollapse');
@@ -781,7 +782,7 @@ function matchRow(m) {
   const played = m.home_score != null;
   const pens = (m.home_pens != null && m.away_pens != null)
     ? `<span class="match-pens">pens ${m.home_pens}-${m.away_pens}</span>` : '';
-  const score = played ? `${m.home_score} - ${m.away_score}${pens}` : 'vs';
+  const score = played ? `<span class="sh">${m.home_score}</span><span class="sd"> - </span><span class="sa">${m.away_score}</span>${pens}` : '<span class="sd">vs</span>';
   const clk = m.status === 'inprogress' ? 'min live-min' : 'min';
   const tag = m.status === 'inprogress'
     ? `<span class="live">● LIVE</span>`
@@ -885,6 +886,6 @@ function playerRow(p, { chip, arrow, value } = {}) {
     : `<span>${value ?? p.rating}</span>`;
   return `<div class="prow" onclick="location.href='${pHref(p.player)}'"><span class="rk">${p.rank}</span>
     <span class="pic" title="${p.player}">${avatarHTML(p.photo, p.player)}</span>
-    <span><div class="nm">${p.player}${hlBadge(p.player)}</div><div class="sub">${crestHTML(p.team_logo, 'crest-sm')}${p.team} · ${p.rank_label || p.position}</div></span>
+    <span><div class="nm">${p.player}${hlBadge(p.player)}</div><div class="sub">${crestHTML(p.team_logo, 'crest-sm')}${[p.team, p.rank_label || p.position].filter(Boolean).join(' · ')}</div></span>
     <span class="end">${end}</span></div>`;
 }

@@ -5,12 +5,25 @@ const teamHref = (n) => '/team.html?name=' + encodeURIComponent(n);
 
 // ---- unified player / team search ----
 let timer;
+// Before anything is typed: somewhere to go, instead of two empty boxes.
+async function showIdle(pEl, tEl) {
+  const typed = () => document.getElementById('searchBox').value.trim();
+  const [top, table] = await Promise.all([
+    api('/api/rankings?limit=5').catch(() => []),
+    api('/api/league_table?league=' + encodeURIComponent('ENG-Premier League')).catch(() => [])]);
+  if (typed()) return;                         // they started typing while this loaded
+  pEl.innerHTML = '<div class="idle-h">Top rated right now</div>' + top.map(p => playerRow(p, { chip: true })).join('');
+  tEl.innerHTML = '<div class="idle-h">Top of the Premier League</div>' + table.slice(0, 5).map(t => `
+    <div class="sr" onclick="location.href='${teamHref(t.team)}'">
+      <span class="pic crest-pic">${crestHTML(t.team_logo, 'crest-md') || t.pos}</span>
+      <span class="srx"><div class="nm">${t.team}</div><div class="sub">${t.pts} pts · ${t.p} played</div></span>
+      <span class="srend">›</span></div>`).join('');
+}
 async function runSearch(q) {
   const pEl = document.getElementById('players'), tEl = document.getElementById('teams');
   if (!q) {
-    pEl.innerHTML = tEl.innerHTML = '<div class="empty">Start typing above…</div>';
     document.getElementById('pcount').textContent = document.getElementById('tcount').textContent = '';
-    return;
+    return showIdle(pEl, tEl);
   }
   const d = await api('/api/search?q=' + encodeURIComponent(q));
   const nat = d.national || [];
@@ -103,3 +116,4 @@ document.getElementById('h2hBtn').onclick = runH2H;
 // deep-link support: /search.html?q=...
 const params = new URLSearchParams(location.search);
 if (params.get('q')) { box.value = params.get('q'); runSearch(params.get('q')); }
+else runSearch('');

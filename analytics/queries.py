@@ -1299,7 +1299,7 @@ class SoccerDB:
         season = season or self._rating_season(scope)
         df = self.con.execute("""
             WITH r AS (
-                SELECT c.player_id, c.rating, c.classification,
+                SELECT c.player_id, c.rating, c.classification, c.position_group,
                        CASE WHEN c.position_group IN ('CM', 'DM') THEN 'MID'
                             ELSE c.position_group END AS grp,
                        row_number() OVER (PARTITION BY grp
@@ -1307,20 +1307,25 @@ class SoccerDB:
                 FROM player_ratings_combined c
                 WHERE c.scope = ? AND c.season = ?)
             SELECT r.grp, r.rn, r.rating, r.classification,
-                   pl.player_name AS player, f.team,
-                   COALESCE(f.detailed_position, f.main_position, pl.position_group) AS position, pe.fpid
+                   -- the profile view has no row for a player datamb hasn't covered yet
+                   pl.player_name AS player, COALESCE(f.team, t.team) AS team,
+                   COALESCE(f.detailed_position, f.main_position, r.position_group) AS position, pe.fpid
             FROM r JOIN players pl USING(player_id)
             LEFT JOIN v_player_profile_full f ON f.player_id = r.player_id
+            LEFT JOIN (SELECT player_id, arg_max(team, minutes) AS team FROM v_player_season_stats
+                       WHERE season = ? AND team IS NOT NULL GROUP BY player_id) t
+                   ON t.player_id = r.player_id
             LEFT JOIN (SELECT player_id, max(fotmob_player_id) AS fpid FROM player_enrichment
                        WHERE fotmob_player_id IS NOT NULL GROUP BY player_id) pe
                    ON pe.player_id = r.player_id
             WHERE r.rn <= ?
             ORDER BY r.grp, r.rn
-        """, [scope, season, limit]).df()
+        """, [scope, season, season, limit]).df()
         by_grp: dict = {}
         for r in df.itertuples():
             by_grp.setdefault(r.grp, []).append({
-                "rank": int(r.rn), "player": r.player, "team": r.team, "position": r.position,
+                "rank": int(r.rn), "player": r.player,
+                "team": None if pd.isna(r.team) else r.team, "position": r.position,
                 "rating": int(r.rating), "classification": r.classification,
                 "photo": self.player_photo(r.fpid), "team_logo": self.team_logo(r.team)})
         return {"groups": [{"key": k, "label": lbl, "players": by_grp[k]}
@@ -4875,6 +4880,8 @@ class SoccerDB:
             if sep and k.isdigit() and v:
                 req[int(k)] = v
 
+        live = self._rating_season("league")     # same default season as the profile
+
         # de-dupe (case-insensitive), preserve order + original index, cap at 3
         seen, pairs = set(), []
         for i, n in enumerate(names or []):
@@ -4896,7 +4903,7 @@ class SoccerDB:
             if not avail:
                 continue
             sel = want if want in avail else (
-                FOCUS_SEASON if FOCUS_SEASON in avail else avail[0])
+                live if live in avail else avail[0])
             resolved.append({"query": name, "pid": pid, "season": sel, "avail": avail})
 
         if len(resolved) < 2:
@@ -4979,7 +4986,15 @@ class SoccerDB:
             # like the profile page's tiles are allowed to for "current status", but here
             # there's no equivalent live badge to make that honest. Real user-caught bug,
             # see [[compare-live-overlay-bug]].
-            sv = dict(self._player_stat_scopes(pid, season, live_overlay=False).get(scope) or {})
+            sc = self._player_stat_scopes(pid, season, live_overlay=False)
+            sv = dict(sc.get(scope) or {})
+            if scope == "combined" and sc.get("league") and sc.get("ucl"):
+                # a total only one competition tracks isn't an "all competitions" total
+                for c in ("shots", "passes_completed", "duels_won", "tackles", "interceptions"):
+                    if sc["league"].get(c) is None or sc["ucl"].get(c) is None:
+                        sv[c] = None
+            if sv.get("passes_completed") is not None:
+                sv["passes_completed"] = round(sv["passes_completed"])
             if sv.get("minutes"):                         # derive G+A per 90 for this scope
                 m = sv["minutes"]
                 sv["ga_per90"] = round(((sv.get("goals") or 0) + (sv.get("assists") or 0)) / m * 90, 2)
@@ -5018,6 +5033,8 @@ class SoccerDB:
             raw = [statvals[k].get(c) for k in range(len(resolved))]
             vals = [None if (v is None or pd.isna(v)) else round(float(v), 2) for v in raw]
             numeric = [v for v in vals if v is not None]
+            if not numeric and c in defaults:
+                continue                                  # nobody has it: skip the row of dashes
             best = max(numeric) if numeric else None
             best_index = next((i for i, v in enumerate(vals) if v == best), None) \
                 if best is not None else None
@@ -5371,7 +5388,7 @@ class SoccerDB:
             {"label": "Tackles + Int / 90", "value": per90((r.tackles or 0) + (r.interceptions or 0))},
             {"label": "Pass accuracy", "value": pct(r.pass_accuracy_pct)},
             {"label": "Duels won", "value": pct(r.duels_won_pct)},
-            # progressive stats are absent for ~30% of the pool (no datamb match) -> None
+            # progressive stats are absent for ~30% of the pool (no datamb match) -> dropped below
             {"label": "Prog. passes / 90",
              "value": None if pd.isna(r.prog_passes) else round(float(r.prog_passes), 2)},
             {"label": "Prog. carries / 90",
@@ -5385,7 +5402,7 @@ class SoccerDB:
             "country_code": None if pd.isna(r.country_code) else r.country_code,
             "age": None if pd.isna(r.age) else int(r.age),
             "photo": self.player_photo(None if pd.isna(r.fpid) else int(r.fpid)),
-            "stats": stats,
+            "stats": [s for s in stats if s["value"] is not None],
         }
 
     def web_guess_rounds(self, count: int = 8, min_minutes: int = 1100,

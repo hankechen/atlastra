@@ -18,7 +18,7 @@ async function loadStandings(key) {
   const rows = await api('/api/league_table?league=' + encodeURIComponent(key) + _seasonQS());
   const n = rows.length;
   _content().innerHTML = `<section class="card"><div class="ltbl-wrap">
-    <table class="ltbl"><thead><tr>
+    <table class="ltbl std-tbl"><thead><tr>
       <th>#</th><th>Team</th><th>P</th><th>W</th><th>D</th><th>L</th>
       <th>GF</th><th>GA</th><th>GD</th><th>xG</th><th>xGA</th><th>xPts</th><th>Pts</th><th>Form</th>
     </tr></thead><tbody>${rows.map(t => `
