@@ -34,7 +34,8 @@ def test_nothing_is_hand_set():
 
 
 def test_every_rated_stat_has_a_label():
-    used = {m for d in (rate_combined.WEIGHTS, rate_combined.MID_ROLES) for w in d.values() for m in w}
+    used = {m for d in (rate_combined.WEIGHTS, *(p.roles for p in rate_combined.ROLE_POOLS.values()))
+            for w in d.values() for m in w}
     used |= set(rate_combined.GK_WEIGHTS)
     assert used <= set(RATING_METRIC_LABEL)
 
@@ -54,12 +55,15 @@ def test_playing_time_counts_once():
     assert r[1] > r[0] > r[2]
 
 
-def test_midfield_roles_are_well_formed():
+def test_roles_are_well_formed():
     rc = rate_combined
-    assert set(rc.MID_ROLES) == set(rc.MID_STYLE) and not set(rc.MIDFIELD) & set(rc.WEIGHTS)
-    for role, w in rc.MID_ROLES.items():
-        assert sum(w.values()) == 100, role
-        assert set(w) | set(rc.MID_STYLE[role]) <= set(rc.METRICS), role
+    assert not {"CM", "DM", "FB", "CB"} & set(rc.WEIGHTS)
+    for pool in rc.ROLE_POOLS.values():
+        assert set(pool.roles) == set(pool.style)
+        for role, w in pool.roles.items():
+            assert sum(w.values()) == 100, role
+            assert set(w) | set(pool.style[role]) <= set(rc.METRICS), role
+            assert not {"clearances_padj_per_90", "blocks_padj_per_90", "aerial_duels_per_90"} & set(w)
 
 
 def _midfield(n=60, **override):
@@ -74,7 +78,7 @@ def _midfield(n=60, **override):
 
 def test_midfielders_share_one_pool_and_get_a_role():
     g = _midfield(tackles_padj=90, interceptions_padj=90, recoveries_padj=90)
-    out, ex = rate_combined._rate_midfield(g, 600)
+    out, ex = rate_combined._rate_by_role(g, rate_combined.ROLE_POOLS["MID"], 600)
     assert sorted(out.rank_in_group) == list(range(1, 61)) and set(out.group_size) == {60}
     assert set(out.position_group) == {"CM", "DM"}
     me = out.set_index("player_id").loc[0]
@@ -83,9 +87,24 @@ def test_midfielders_share_one_pool_and_get_a_role():
     assert abs(w.sum() - 1) < .02 and w["tackles_padj"] > w.get("np_xg", 0)
 
 
+@pytest.mark.parametrize("grp,good,job", [
+    ("FB", ["tackles_padj", "interceptions_padj", "duels_won_pct", "recoveries_padj"], "Defensive full-back"),
+    ("CB", ["aerial_duels_won_pct", "duels_won_pct", "tackles_padj", "recoveries_padj"], "Stopper")])
+def test_a_defender_who_just_defends_can_rate_highly(grp, good, job):
+    """Top of the pool at defending, well below average at everything else."""
+    pool = rate_combined.ROLE_POOLS[grp]
+    low = {"chances_created", "xa", "dribbles_completed", "progressive_carries_per_90",
+           "progressive_passes_per_90", "passes_completed"}
+    vol = {"clearances_padj_per_90", "blocks_padj_per_90", "aerial_duels_per_90"}
+    g = _midfield(**{m: 58 for m in {*good, *vol}}, **{m: 32 for m in low}).assign(position_group=grp)
+    out, _ = rate_combined._rate_by_role(g, pool, 600)
+    me = out.set_index("player_id").loc[0]
+    assert me.role == job and me.percentile >= 85
+
+
 def test_midfield_without_passing_data_has_no_roles():
     g = _midfield().drop(columns=["passes_completed", "progressive_passes_per_90"])
-    out, _ = rate_combined._rate_midfield(g, 600)
+    out, _ = rate_combined._rate_by_role(g, rate_combined.ROLE_POOLS["MID"], 600)
     assert "role" not in out and out.rating.between(1, 99).all()
 
 

@@ -14,9 +14,10 @@ How a rating is built, within a season, scope and position:
 No reputation pins, and no per-position gain or market-value input: if a position or a
 player looks wrong, the weights are wrong.
 
-Midfielders (CM + DM) are rated in ONE pool, each against the jobs he actually does: see
-MID_ROLES and _rate_midfield. position_group still says CM or DM (that's his listed
-position); rank_in_group, percentile and group_size are over the whole midfield pool.
+Midfielders, full-backs and centre-backs are each scored on the jobs they actually do: see
+ROLE_POOLS and _rate_by_role. CM + DM share ONE pool: position_group still says CM or DM
+(that's his listed position); rank_in_group, percentile and group_size are over the whole
+midfield pool.
 
 Stat definitions that differ from the raw feed:
   np_goals / np_xg      penalties removed (see _outfield_extras)
@@ -37,6 +38,7 @@ pipeline.profile and pipeline.build_views:
     python -m pipeline.rate_combined
 """
 import sys
+from typing import NamedTuple
 
 import duckdb
 import numpy as np
@@ -103,6 +105,9 @@ METRICS = {
     "tackles_padj": (True, False), "interceptions_padj": (True, False),
     "recoveries_padj": (True, False),
     "duels_won_pct": (False, False), "aerial_duels_won_pct": (False, False),
+    # how a defender plays, not how well: these pick his role and are never scored
+    "clearances_padj_per_90": (False, False), "blocks_padj_per_90": (False, False),
+    "aerial_duels_per_90": (False, False),
 }
 
 # Weights per position, in % (normalised in code). Rebuilt 2026-12-23. What drove them:
@@ -127,14 +132,6 @@ WEIGHTS = {
            "progressive_carries_per_90": 8, "np_goals": 6.4, "progressive_passes_per_90": 6.4,
            "big_chances_created": 5.5, "passes_completed": 5.5, "assists": 4.6,
            "pass_accuracy_pct": 4.6, "dribble_success_pct": 2.8, "duels_won_pct": 2.8},
-    "FB": {"chances_created": 12, "xa": 12, "tackles_padj": 10, "interceptions_padj": 10,
-           "progressive_passes_per_90": 10, "dribbles_completed": 9, "passes_completed": 8,
-           "duels_won_pct": 8, "pass_accuracy_pct": 7, "progressive_carries_per_90": 6,
-           "big_chances_created": 3, "np_xg": 3, "assists": 2},
-    "CB": {"progressive_passes_per_90": 18, "aerial_duels_won_pct": 16,
-           "recoveries_padj": 16, "passes_completed": 10, "pass_accuracy_pct": 10,
-           "interceptions_padj": 8, "duels_won_pct": 8, "tackles_padj": 6,
-           "chances_created": 4, "np_xg": 4},
 }
 
 # Midfield. "Central mid" and "defensive mid" say where a player lines up, not what he does
@@ -162,14 +159,64 @@ MID_STYLE = {
     "Deep playmaker": ["passes_completed", "progressive_passes_per_90"],
     "Ball-winner": ["tackles_padj", "interceptions_padj", "recoveries_padj"],
     "Attacking midfielder": ["chances_created", "shots", "dribbles_completed"]}
-MID_STYLE_SHARPNESS = 1.5
-# The volume stats that set the role also sit in that role's score, so a specialist would
-# score well just for being one. This share of what his role mix alone predicts is taken
-# off. Of 0 / 25 / 50 / 75 / 100%, 75% was the steadiest that also kept the specialist
-# bonus small (r .13) and no role reaching 80+ at more than twice the rate of another.
-MID_STYLE_ADJ = 0.75
-MID_ALLROUND = 0.45          # biggest role below this share -> "All-round midfielder"
-POSITIONS = {*WEIGHTS, *MIDFIELD}
+
+# Defenders, same idea (2026-12-25). One formula per position marked down anyone who mostly
+# defends: about 65% of the full-back score was attacking and passing, 40% of the
+# centre-back one was passing, and in 2025/26 + 2026/27 not one of the quarter who do that
+# least reached 75. Good defenders who offer little on the ball averaged 54 (FB and CB)
+# against 61 / 58 for the reverse; now 61 / 60 against 60 / 56 (2025/26). Next-season r is
+# level on 2020/21-2024/25 (FB .655 vs .654, CB .676 vs .684), lower on the one pair with
+# Wyscout data (FB .65 vs .72, CB .54 vs .59). The link to market value holds for CBs and
+# slips for FBs (.39 -> .32 on 2025/26 ratings, unchanged on 2026/27).
+# Clearances and blocks aren't scored: volume mostly says how much a team defends.
+FB_ROLES = {
+    "Attacking full-back": {
+        "chances_created": 18, "xa": 18, "dribbles_completed": 13,
+        "progressive_carries_per_90": 10, "progressive_passes_per_90": 9,
+        "passes_completed": 6, "big_chances_created": 5, "np_xg": 5, "tackles_padj": 5,
+        "interceptions_padj": 4, "duels_won_pct": 4, "assists": 3},
+    "Defensive full-back": {
+        "duels_won_pct": 24, "tackles_padj": 17, "interceptions_padj": 17,
+        "recoveries_padj": 12, "pass_accuracy_pct": 10, "passes_completed": 8,
+        "progressive_passes_per_90": 8, "progressive_carries_per_90": 4}}
+FB_STYLE = {
+    "Attacking full-back": ["chances_created", "dribbles_completed", "progressive_carries_per_90"],
+    "Defensive full-back": ["tackles_padj", "interceptions_padj", "clearances_padj_per_90",
+                            "blocks_padj_per_90"]}
+CB_ROLES = {
+    "Ball-playing centre-back": {
+        "progressive_passes_per_90": 24, "passes_completed": 15, "pass_accuracy_pct": 13,
+        "recoveries_padj": 13, "aerial_duels_won_pct": 12, "interceptions_padj": 8,
+        "duels_won_pct": 8, "chances_created": 4, "np_xg": 3},
+    "Stopper": {
+        "aerial_duels_won_pct": 26, "duels_won_pct": 18, "recoveries_padj": 16,
+        "interceptions_padj": 12, "pass_accuracy_pct": 10, "progressive_passes_per_90": 8,
+        "tackles_padj": 6, "np_xg": 4}}
+CB_STYLE = {
+    "Ball-playing centre-back": ["passes_completed", "progressive_passes_per_90"],
+    "Stopper": ["clearances_padj_per_90", "blocks_padj_per_90", "aerial_duels_per_90",
+                "tackles_padj"]}
+
+
+class RolePool(NamedTuple):
+    roles: dict         # role -> its weights
+    style: dict         # role -> the stats that say how much of it he does
+    sharpness: float    # how firmly a player is put in one role
+    # The volume stats that set the role also sit in that role's score, so a specialist
+    # would score well just for being one. This share of what his role mix alone predicts
+    # is taken off. Midfield: of 0 / 25 / 50 / 75 / 100%, 75% was the steadiest that also
+    # kept the specialist bonus small (r .13) and no role reaching 80+ at more than twice
+    # the rate of another. Centre-backs: anything above 0 marked down the ball-players.
+    style_adj: float
+    allround: tuple     # (biggest role below this share, -> this label)
+
+
+ROLE_POOLS = {
+    "MID": RolePool(MID_ROLES, MID_STYLE, 1.5, 0.75, (0.45, "All-round midfielder")),
+    "FB": RolePool(FB_ROLES, FB_STYLE, 0.75, 0.25, (0.60, "All-round full-back")),
+    "CB": RolePool(CB_ROLES, CB_STYLE, 0.75, 0.0, (0.60, "All-round centre-back")),
+}
+POSITIONS = {*WEIGHTS, *MIDFIELD, "FB", "CB"}
 
 # Keepers: goals prevented leads. Goals conceded and clean sheets are out -- they
 # mostly measure the ten players in front of him (the old vector's year-to-year r of .37
@@ -380,7 +427,7 @@ def _outfield_extras(con, season: str) -> pd.DataFrame:
         SELECT s.*, p.poss FROM s LEFT JOIN p USING (competition, team)
         WHERE s.player_id IS NOT NULL""", [season]).df()
     d["scope"] = np.where(d["competition"] == "UCL", "ucl", "league")
-    k = (0.5 / (1 - pd.to_numeric(d["poss"], errors="coerce"))).clip(*PADJ_CLIP).fillna(1.0)
+    d["k"] = k = (0.5 / (1 - pd.to_numeric(d["poss"], errors="coerce"))).clip(*PADJ_CLIP).fillna(1.0)
     for m in ("tackles", "interceptions", "recoveries"):
         d[f"{m}_padj"] = pd.to_numeric(d[m], errors="coerce") * k
     out = d.groupby(["player_id", "scope"], as_index=False)[
@@ -428,6 +475,16 @@ def _outfield_extras(con, season: str) -> pd.DataFrame:
     for col, src in (("progressive_passes_per_90", _tendency(con, season, "Line-breaking passes")),
                      ("progressive_carries_per_90", _tendency(con, season, "Ball carrying"))):
         out[col] = pd.to_numeric(out["player_id"].map(src).where(is_lg), errors="coerce")
+    # his team's possession factor, for the Wyscout counts (already per 90)
+    d["w"] = pd.to_numeric(d["minutes"], errors="coerce").fillna(0)
+    d["kw"] = d["k"] * d["w"]
+    tot = d[d["scope"] == "league"].groupby("player_id")[["kw", "w"]].sum()
+    factor = out["player_id"].map(tot["kw"] / tot["w"].replace(0, np.nan)).fillna(1.0)
+    for col, src, f in (("clearances_padj_per_90", "Clearances", factor),
+                        ("blocks_padj_per_90", "Blocks", factor),
+                        ("aerial_duels_per_90", "Aerial duels", 1.0)):
+        out[col] = f * pd.to_numeric(
+            out["player_id"].map(_tendency(con, season, src)).where(is_lg), errors="coerce")
     out["aerial_duels_won_pct"] = pd.to_numeric(
         out["player_id"].map(_profile_metric(con, season, "aerial_pct")).where(
             is_lg, out["player_id"].map(aer)), errors="coerce")
@@ -506,10 +563,10 @@ def _finish(g: pd.DataFrame, group_label, C: pd.Series, mins: pd.Series, K: int,
     return out.drop(columns="composite_adj")
 
 
-def _rate_midfield(g: pd.DataFrame, K: int, season_factor: float = 1.0,
-                   league_infl=None) -> tuple:
-    """Like _rate_group for CM + DM together: score every midfielder on each of the three
-    MID_ROLES, then blend the scores by how much of each job he does.
+def _rate_by_role(g: pd.DataFrame, pool: RolePool, K: int, season_factor: float = 1.0,
+                  league_infl=None) -> tuple:
+    """Like _rate_group, but score every player on each of the pool's roles, then blend the
+    scores by how much of each job he does.
 
     A season without passing or defending numbers (before 2020/21, and early UCL ones)
     can't tell the jobs apart: there every role counts equally and `role` stays empty."""
@@ -521,12 +578,12 @@ def _rate_midfield(g: pd.DataFrame, K: int, season_factor: float = 1.0,
             X[m] = x
             shown[m] = x / mins.replace(0, np.nan) * 90 if per90 else x
             Z[m] = _zscore(shown[m])
-    roles = list(MID_ROLES)
-    known = all(any(m in Z for m in ms) for ms in MID_STYLE.values())
+    roles = list(pool.roles)
+    known = all(any(m in Z for m in ms) for ms in pool.style.values())
     if known:
         idx = pd.DataFrame({r: _zscore(sum(Z[m] for m in ms if m in Z))
-                            for r, ms in MID_STYLE.items()})
-        W = np.exp(MID_STYLE_SHARPNESS * idx.sub(idx.mean(axis=1), axis=0))
+                            for r, ms in pool.style.items()})
+        W = np.exp(pool.sharpness * idx.sub(idx.mean(axis=1), axis=0))
     else:
         W = pd.DataFrame(1.0, index=g.index, columns=roles)
     W = W.div(W.sum(axis=1), axis=0)
@@ -535,7 +592,7 @@ def _rate_midfield(g: pd.DataFrame, K: int, season_factor: float = 1.0,
     weight = {m: pd.Series(0.0, index=g.index) for m in Z}
     contrib = {m: pd.Series(0.0, index=g.index) for m in Z}
     for r in roles:
-        w = {m: v for m, v in MID_ROLES[r].items() if m in Z}
+        w = {m: v for m, v in pool.roles[r].items() if m in Z}
         if not w:
             continue
         tot = sum(w.values())
@@ -550,13 +607,14 @@ def _rate_midfield(g: pd.DataFrame, K: int, season_factor: float = 1.0,
             contrib[m] = contrib[m] + W[r] * v / tot * Z[m] / sd
     has = X["passes_completed"].notna() if "passes_completed" in X else pd.Series(False, index=g.index)
     if known and has.sum() > 10:
-        A = np.column_stack([np.ones(len(W)), W[roles[0]], W[roles[1]], W.max(axis=1)])
+        A = np.column_stack([np.ones(len(W)), *(W[r] for r in roles[:-1]), W.max(axis=1)])
         b = np.linalg.lstsq(A[has.values], C[has].values, rcond=None)[0]
-        C = C - MID_STYLE_ADJ * pd.Series(A @ b, index=g.index).where(has, 0.0)
+        C = C - pool.style_adj * pd.Series(A @ b, index=g.index).where(has, 0.0)
 
     out = _finish(g, g["position_group"], C, mins, K, season_factor, league_infl)
     if known:
-        role = W.idxmax(axis=1).where(W.max(axis=1) >= MID_ALLROUND, "All-round midfielder")
+        share, label = pool.allround
+        role = W.idxmax(axis=1).where(W.max(axis=1) >= share, label)
         role = role.where(has, None)
         out["role"] = out["player_id"].map(dict(zip(g["player_id"], role)))
         mix = [", ".join(f"{v:.0%} {r.lower()}" for r, v in row.sort_values(ascending=False).items())
@@ -617,19 +675,19 @@ def _rate_one_season(con, season: str) -> pd.DataFrame:
                 pmap[int(r.player_id)] = pos
         df["datamb_fine"] = [pmap.get(int(p), f)
                              for p, f in zip(df["player_id"], df["datamb_fine"])]
-    # A season with no per-season position history (the live one -- that table is
-    # Understat-derived and Understat has no current-season data) falls back to
-    # FotMob's official position BEFORE the coarse Understat guess. Without it a
-    # player outside the datamb pool fell to Understat's career-latest coarse
-    # bucket: Ndary Adopo (FotMob: central mid) was rated as a CB and his
-    # midfield passing/tackling volume topped that cohort (89).
-    # CMID = FotMob gave no DM/CM label -> CM, as COARSE_FALLBACK does for MID.
-    if not con.execute("SELECT count(*) FROM player_position_history WHERE season = ?",
-                       [season]).fetchone()[0]:
-        fm = dict(con.execute("SELECT player_id, fotmob_group FROM player_position "
-                              "WHERE fotmob_group IS NOT NULL").fetchall())
-        df["datamb_fine"] = [f if f in POSITIONS else
-                             ("CM" if fm.get(int(p)) == "CMID" else fm.get(int(p), f))
+    # Players outside the datamb pool (live season and the frozen one) take FotMob's official
+    # position BEFORE the coarse Understat guess, which calls every defender a CB and every
+    # midfielder a CM: Ndary Adopo (FotMob: central mid) was rated as a CB and his passing
+    # volume topped that cohort (89), and ~50 full-backs sat in the 2025/26 CB pool.
+    # The season's own Understat-derived history only fills in for players FotMob lacks: it
+    # calls Adopo, Adingra and Tella full-backs. CMID = no DM/CM label -> CM.
+    if season >= FOCUS_SEASON:
+        fm = {p: "CM" if g == "CMID" else g for p, g in con.execute(
+            "SELECT player_id, fotmob_group FROM player_position "
+            "WHERE fotmob_group IS NOT NULL").fetchall()}
+        hist = dict(con.execute("SELECT player_id, fine_position FROM player_position_history "
+                                "WHERE season = ? AND fine_position IS NOT NULL", [season]).fetchall())
+        df["datamb_fine"] = [f if f in POSITIONS else fm.get(int(p)) or hist.get(int(p)) or f
                              for p, f in zip(df["player_id"], df["datamb_fine"])]
     # prefer the fine position; fall back to a coarse->fine guess if missing
     df["position_group"] = [fine if fine in POSITIONS else COARSE_FALLBACK.get(ug)
@@ -643,7 +701,7 @@ def _rate_one_season(con, season: str) -> pd.DataFrame:
         sf = _season_factor(scope, s["minutes"], K)       # outfield pool; GKs share it
         for grp, g in s.groupby(s["position_group"].replace(dict.fromkeys(MIDFIELD, "MID"))):
             infl = g["league_infl"] if scope == "league" else None
-            r, e = (_rate_midfield(g, K, sf, infl) if grp == "MID" else
+            r, e = (_rate_by_role(g, ROLE_POOLS[grp], K, sf, infl) if grp in ROLE_POOLS else
                     _rate_group(g, grp, WEIGHTS[grp], METRICS, K, sf, infl))
             r["scope"] = scope
             frames.append(r)
