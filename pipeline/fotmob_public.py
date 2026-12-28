@@ -40,7 +40,37 @@ import threading
 from urllib.parse import parse_qs, urlparse, urlencode
 
 _CACHE: dict = {}
-_LOCK = threading.Lock()
+_TURN = threading.Condition()
+_queue = {"busy": False, "visitors": 0}
+_who = threading.local()
+
+
+def serving_visitor() -> None:
+    """Mark this thread as answering someone on the site: its page reads go ahead of the
+    background refreshers'. Only the order changes, never the pace."""
+    _who.visitor = True
+
+
+class _turn:
+    """One request at a time per process; visitors before background jobs."""
+
+    def __enter__(self):
+        mine = getattr(_who, "visitor", False)
+        with _TURN:
+            _queue["visitors"] += mine
+            try:
+                while _queue["busy"] or (_queue["visitors"] and not mine):
+                    _TURN.wait()
+                _queue["busy"] = True
+            finally:
+                _queue["visitors"] -= mine
+
+    def __exit__(self, *exc):
+        with _TURN:
+            _queue["busy"] = False
+            _TURN.notify_all()
+
+
 _TTL = {"leagues": 600, "match": 60, "teams": 1800, "players": 3600}
 
 
@@ -50,7 +80,7 @@ def page(path: str, ttl: int = 600) -> dict:
     hit = _CACHE.get(path)
     if hit and hit[0] > now:
         return hit[1]
-    with _LOCK:                                   # one request at a time per process
+    with _turn():
         hit = _CACHE.get(path)
         if hit and hit[0] > time.time():
             return hit[1]

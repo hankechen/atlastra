@@ -50,6 +50,7 @@ ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 from analytics.queries import SoccerDB, warm_pool  # noqa: E402
 from config import DATA_DIR, FOCUS_SEASON, ANALYSIS_SEASON, SOFASCORE_BASE, FOTMOB_LEAGUE_IDS  # noqa: E402
+from pipeline import fotmob_public  # noqa: E402
 from webapp import auth  # noqa: E402
 from webapp.sim_opponents import OpponentStore  # noqa: E402
 
@@ -1882,6 +1883,11 @@ def api(path: str, q: dict) -> dict | list:
 
 
 class Handler(BaseHTTPRequestHandler):
+    def setup(self):
+        # someone is waiting: their FotMob page reads go ahead of the background refreshers'
+        fotmob_public.serving_visitor()
+        super().setup()
+
     def log_message(self, *a):  # quiet
         pass
 
