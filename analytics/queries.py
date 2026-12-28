@@ -3760,21 +3760,25 @@ class SoccerDB:
         return [{"name": r.tendency, "value": _r(r.value, 2), "percentile": _i(r.percentile)}
                 for r in df.itertuples()]
 
-    def _player_heatmap(self, pid: int, season: str = FOCUS_SEASON):
-        """Binned SofaScore season heatmap grid (rows×cols of 0-1 density), or None."""
+    def _player_heatmap(self, pid: int, season: str = FOCUS_SEASON) -> tuple:
+        """(binned SofaScore season heatmap grid, its season), or (None, None).
+
+        The live season falls back to his most recent earlier one: SofaScore hasn't let the
+        2026/27 maps through yet. A past season is only ever shown its own."""
         try:
             r = self.con.execute(
-                "SELECT grid FROM player_heatmap WHERE player_id = ? AND season = ?",
-                [pid, season]).fetchone()
+                "SELECT grid, season FROM player_heatmap WHERE player_id = ? AND grid IS NOT NULL "
+                "AND (season = ? OR (? AND season < ?)) ORDER BY season DESC LIMIT 1",
+                [pid, season, season == ANALYSIS_SEASON, season]).fetchone()
         except Exception:  # noqa: BLE001 -- table not built yet
-            return None
+            return None, None
         if not r or not r[0]:
-            return None
+            return None, None
         import json
         try:
-            return json.loads(r[0])
+            return json.loads(r[0]), r[1]
         except Exception:  # noqa: BLE001
-            return None
+            return None, None
 
     def _player_archetype(self, pid: int) -> dict:
         """Archetype label + fit + signature traits + similar players for a player."""
@@ -4797,6 +4801,7 @@ class SoccerDB:
                     if "pct" in info:
                         tile_pct.setdefault(sck, {})
                         tile_pct[sck][key] = tile_pct[sck][key + "_total"] = info["pct"]
+        heat, heat_season = self._player_heatmap(pid, season)
         return {
             "name": prof["player_name"], "team": team,
             "photo": self.player_photo(fpid[0] if fpid else None),
@@ -4827,7 +4832,7 @@ class SoccerDB:
             "stats_scopes": scopes,          # league/ucl/combined cumulative
             "archetype": self._player_archetype(pid),  # use case 10: role + traits + similar
             "signature_actions": self._player_tendencies(pid),  # use case 9
-            "heatmap": self._player_heatmap(pid, season),  # season-aware (past seasons scraped from SofaScore)
+            "heatmap": heat, "heatmap_season": _fmt_season(heat_season) if heat_season else None,
             "worldcups": self._player_worldcups(pid),  # WC record across editions (card)
             "career_stat": career_stat, "career": career,
             # season selector: which season the stats/gauges above reflect, the

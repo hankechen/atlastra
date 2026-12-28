@@ -49,8 +49,9 @@ def fetch_image(url: str):
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 from analytics.queries import SoccerDB, warm_pool  # noqa: E402
-from config import FOCUS_SEASON, ANALYSIS_SEASON, SOFASCORE_BASE, FOTMOB_LEAGUE_IDS  # noqa: E402
+from config import DATA_DIR, FOCUS_SEASON, ANALYSIS_SEASON, SOFASCORE_BASE, FOTMOB_LEAGUE_IDS  # noqa: E402
 from webapp import auth  # noqa: E402
+from webapp.sim_opponents import OpponentStore  # noqa: E402
 
 
 def _season(q, default=None):
@@ -541,7 +542,7 @@ _UCL_EXCLUDE = {"tottenham hotspur", "tottenham"}
 
 def _ucl_field():
     """The real Champions League league-phase table: the clubs with rank, points, goal
-    difference, crest and FotMob team id. Cached 6h (it is a completed season)."""
+    difference, crest and FotMob team id. Cached a week (it is a completed season)."""
     import time as _t
     hit = _UCL_FIELD.get("rows")
     if hit and hit[0] > _t.time():
@@ -563,7 +564,7 @@ def _ucl_field():
     except Exception:                                     # noqa: BLE001
         rows = []
     if rows:
-        _UCL_FIELD["rows"] = (_t.time() + 6 * 3600, rows)
+        _UCL_FIELD["rows"] = (_t.time() + 7 * 86400, rows)
     return rows
 
 
@@ -779,14 +780,15 @@ def _wc_opponent(d, row):
     squad = _national_squad(d, row.get("squad_name") or row["name"])
     if not squad:
         return None
-    xi = _wc_last_xi(d, row["name"], squad) or tactics.build_xi(squad, "4-3-3")
+    real = _wc_last_xi(d, row["name"], squad)
+    xi = real or tactics.build_xi(squad, "4-3-3")
     if not any(s.get("player") for s in xi):
         return None
     # Nations have no crest URL — the site draws them as a flag from the ISO country code,
     # so that is what has to travel with the side. Passing `logo` alone left every team in
     # the tournament with no image at all.
     return {"name": row["name"], "logo": row.get("logo"), "cc": row.get("cc"), "xi": xi,
-            "units": tactics.team_units(xi, tactics.DEFAULT_TACTICS),
+            "real_xi": bool(real), "units": tactics.team_units(xi, tactics.DEFAULT_TACTICS),
             "tactics": tactics.DEFAULT_TACTICS, "form": 0.0}
 
 
@@ -977,13 +979,54 @@ def _ucl_opponent(d, row):
     squad = _tac_squad(d, row["name"], tid=row.get("id"))
     if not squad:
         return None
-    xi = _last_used_xi(squad, row.get("id")) or tactics.build_xi(squad, "4-3-3")
+    real = _last_used_xi(squad, row.get("id"))
+    xi = real or tactics.build_xi(squad, "4-3-3")
     if not any(s.get("player") for s in xi):
         return None
     t = _side_tactics(d, row["name"])
-    return {"name": row["name"], "logo": row.get("logo"), "xi": xi,
+    return {"name": row["name"], "logo": row.get("logo"), "xi": xi, "real_xi": bool(real),
             "units": tactics.team_units(xi, t), "tactics": t,
             "form": (_team_form(d, row["name"]) or {}).get("form") or 0.0}
+
+
+_OPPONENTS = OpponentStore(DATA_DIR / "sim_opponents.json")
+_OPP_REFRESH = {"ucl": 86400, "wc": 14 * 86400}        # the World Cup is over: nothing moves
+
+
+def _stored_opponent(d, comp, row, refresh=False):
+    """One side of a campaign, from the store. See webapp/sim_opponents.py."""
+    build = {"ucl": _ucl_opponent, "wc": _wc_opponent}[comp]
+    fn = _OPPONENTS.refresh if refresh else _OPPONENTS.get
+    return fn(_opp_key(comp, row), lambda: build(d, row))
+
+
+def _opp_key(comp, row):
+    return f"{comp}|{row.get('id') or row['name'].lower()}"
+
+
+def _opponent_warmer():
+    """Keeps every side of both campaigns built, so nobody waits on FotMob for one. Two or
+    three page reads per side through the shared polite client: ~5 minutes the first time,
+    then each club once a day."""
+    time.sleep(60)                                         # let the live feed go first
+    while True:
+        for comp in ("ucl", "wc"):
+            try:
+                with SoccerDB(read_only=DB_READ_ONLY) as d:
+                    field = _ucl_field() if comp == "ucl" else _wc_field(d)
+            except Exception as e:                         # noqa: BLE001
+                print(f"[opponent warmer] {comp} field: {str(e)[:80]}")
+                continue
+            for row in field:
+                if _OPPONENTS.age(_opp_key(comp, row)) < _OPP_REFRESH[comp]:
+                    continue
+                try:
+                    with SoccerDB(read_only=DB_READ_ONLY) as d:
+                        _stored_opponent(d, comp, row, refresh=True)
+                except Exception as e:                     # noqa: BLE001
+                    print(f"[opponent warmer] {row['name']}: {str(e)[:80]}")
+                time.sleep(3)
+        time.sleep(3600)
 
 
 # ---- how hard is this club's league, really? ------------------------------------- #
@@ -2113,7 +2156,7 @@ class Handler(BaseHTTPRequestHandler):
                     return
                 own = _FOTMOB_TEAM_ID.get(team)
                 res = tactics.simulate_ucl(
-                    xi, b.get("tactics"), team, field, lambda row: _ucl_opponent(d, row),
+                    xi, b.get("tactics"), team, field, lambda row: _stored_opponent(d, "ucl", row),
                     form_home=_team_form(d, team).get("form"),
                     seed=_int(b.get("seed")) or None,
                     team_logo=(f"https://images.fotmob.com/image_resources/logo/teamlogo/{own}.png"
@@ -2133,7 +2176,7 @@ class Handler(BaseHTTPRequestHandler):
                     return
                 own = _FOTMOB_TEAM_ID.get(team)
                 res = tactics.simulate_wc(
-                    xi, b.get("tactics"), team, field, lambda row: _wc_opponent(d, row),
+                    xi, b.get("tactics"), team, field, lambda row: _stored_opponent(d, "wc", row),
                     form_home=(_team_form(d, team) or {}).get("form"),
                     seed=_int(b.get("seed")) or None,
                     host=next((h for h in _WC_HOSTS if h.lower() == team.lower()), None),
@@ -2808,6 +2851,8 @@ if __name__ == "__main__":
         print("prediction logger: on (pre-kickoff predictions -> data/predictions.sqlite)")
         print("team matches refresher: on (FotMob, current-season results + xG, 6h)")
         print("UCL stats refresher: on (FotMob, current-season player stats, daily)")
+        threading.Thread(target=_opponent_warmer, daemon=True).start()
+        print("opponent warmer: on (Tactics Lab campaign sides, daily)")
         threading.Thread(target=_season_sim_refresher, daemon=True).start()
         print("season sim refresher: on (FotMob, Monte Carlo title/top-4/relegation odds)")
     threading.Thread(target=_blog_refresher, daemon=True).start()

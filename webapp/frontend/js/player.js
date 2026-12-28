@@ -438,7 +438,7 @@ async function load(name, careerStat = 'xa', season = null) {
 
   drawRadar(p.radar);
   drawCareer(p.career, careerStat);
-  drawHeatmap(p.heatmap);
+  drawHeatmap(p.heatmap, p.heatmap_season, selLabel);
   renderWorldCups(p.worldcups, p.country_code);
 }
 
@@ -592,7 +592,7 @@ function drawPitch(ctx, W, H) {
   const bw = W * 0.15, bh = H * 0.55;
   ctx.strokeRect(2, (H - bh) / 2, bw, bh); ctx.strokeRect(W - 2 - bw, (H - bh) / 2, bw, bh);
 }
-function drawHeatmap(grid) {
+function drawHeatmap(grid, season, wanted) {
   const c = document.getElementById('heat'); if (!c) return;
   const ctx = c.getContext('2d'), W = c.width, H = c.height;
   ctx.clearRect(0, 0, W, H);
@@ -602,10 +602,10 @@ function drawHeatmap(grid) {
     if (note) note.textContent = '';
     drawPitch(ctx, W, H);
     ctx.fillStyle = '#7f8aa3'; ctx.font = '13px Inter'; ctx.textAlign = 'center';
-    ctx.fillText('No heatmap data', W / 2, H / 2 + 4); ctx.textAlign = 'left';
+    ctx.fillText(`No heatmap for ${wanted || 'this season'}`, W / 2, H / 2 + 4); ctx.textAlign = 'left';
     return;
   }
-  if (note) note.textContent = 'Domestic league · this season';
+  if (note) note.textContent = 'Domestic league · ' + season + (season === wanted ? '' : ` (${wanted} not available yet)`);
   const GH = grid.length, GW = grid[0].length, cw = W / GW, ch = H / GH;
   ctx.save(); ctx.filter = 'blur(10px)';
   for (let r = 0; r < GH; r++) for (let col = 0; col < GW; col++) {
